@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1f4b" />
+    <title>Recycling counter</title>
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <body>
+    <!-- ============ HEADER ============ -->
+    <header class="band top">
+      <div class="wrap">
+        <h1>Recycling counter</h1>
+        <p>
+          Take a photo of several items and it counts the plastic, cans and paper. It finds each
+          item first, then your Teachable Machine model classifies each one. Everything runs on this
+          device.
+        </p>
+        <div id="status" role="status"><i></i><span>Loading model…</span></div>
+      </div>
+    </header>
+
+    <main class="band">
+      <div class="wrap main">
+        <!-- ============ LEFT: PHOTO / LIVE SCAN ============ -->
+        <section>
+          <div class="tabs" role="tablist">
+            <button id="tab-photo" role="tab" type="button" aria-selected="true">Photo</button>
+            <button id="tab-live" role="tab" type="button" aria-selected="false">Live scan</button>
+          </div>
+
+          <!-- Photo mode -->
+          <div id="photo-mode">
+            <div class="actions">
+              <label class="btn primary">
+                Take photo
+                <input id="input-take-photo" type="file" accept="image/*" capture="environment" />
+              </label>
+              <label class="btn">
+                Choose photo
+                <input id="input-choose-photo" type="file" accept="image/*" />
+              </label>
+              <button id="btn-webcam" type="button" hidden>Use webcam</button>
+            </div>
+
+            <div id="photo-stage">
+              <div id="photo-empty">
+                <div>
+                  <svg viewBox="0 0 260 130" aria-hidden="true">
+                    <rect
+                      x="4"
+                      y="4"
+                      width="252"
+                      height="122"
+                      rx="14"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-opacity=".35"
+                      stroke-width="2"
+                      stroke-dasharray="6 6"
+                    />
+                    <g fill="#1d8fe0">
+                      <rect x="30" y="38" width="26" height="62" rx="9" />
+                      <rect x="37" y="26" width="12" height="14" rx="3" />
+                    </g>
+                    <g fill="#1d8fe0" opacity=".75">
+                      <rect x="84" y="44" width="24" height="56" rx="9" />
+                      <rect x="90" y="33" width="12" height="13" rx="3" />
+                    </g>
+                    <g fill="#f0a202">
+                      <rect x="138" y="58" width="28" height="42" rx="5" />
+                      <rect x="180" y="52" width="28" height="48" rx="5" />
+                    </g>
+                    <g fill="#2e9e5b">
+                      <path d="M220 62h24l8 8v30h-32z" />
+                    </g>
+                  </svg>
+                  <b>Lay the items apart, then take a photo</b>
+                  Plain background, shot from above, items not touching. You can also drop or paste
+                  a photo here.
+                </div>
+              </div>
+              <img id="photo-img" alt="Your photo with each found item boxed" hidden />
+              <!-- "Show what the app sees": tints everything counted as not-table -->
+              <canvas id="mask-overlay" hidden></canvas>
+              <div id="photo-overlay" hidden>
+                <div id="draw-preview" hidden></div>
+              </div>
+              <div id="photo-busy" hidden>Finding items…</div>
+            </div>
+
+            <div class="tools" id="photo-tools" hidden>
+              <button id="btn-add-item" type="button" aria-pressed="false">
+                Add a missed item
+              </button>
+              <button id="btn-rescan" type="button">Scan again</button>
+            </div>
+            <p class="tip" id="photo-tip" hidden>
+              Tap a box to fix its label or remove it. To add an item that was missed, press "Add a
+              missed item" and drag a box around it.
+            </p>
+          </div>
+
+          <!-- Live scan mode -->
+          <div id="live-mode" hidden>
+            <div class="actions">
+              <button id="btn-live-start" class="primary" type="button">Start live scan</button>
+              <button id="btn-live-flip" type="button" hidden>Switch camera</button>
+              <button id="btn-live-freeze" type="button" disabled>Freeze &amp; fix</button>
+            </div>
+
+            <div id="live-stage">
+              <video id="live-video" playsinline muted autoplay hidden></video>
+              <canvas id="live-canvas"></canvas>
+              <div id="live-hint">
+                <div>
+                  <b>Point the camera down at the items</b>
+                  Hold the phone steady above a plain surface with the items spread apart. Counts
+                  update several times a second.
+                </div>
+              </div>
+              <!-- one chip per class, filled in by app.js -->
+              <div id="live-totals" hidden></div>
+            </div>
+            <p class="tip">
+              Keep the whole group in view and the edges of the picture clear, since the edges tell
+              the app what the background looks like. "Freeze &amp; fix" turns the current view into
+              a photo you can correct.
+            </p>
+          </div>
+        </section>
+
+        <!-- ============ RIGHT: RESULTS ============ -->
+        <section class="results" aria-live="polite">
+          <div class="label" id="results-label">In this photo</div>
+          <div id="summary">No photo yet</div>
+          <p id="summary-detail">Counts appear here after you take a photo.</p>
+
+          <!-- one coloured total per class + "Not sure", filled in by app.js -->
+          <div class="tally" id="tally"></div>
+
+          <ul id="item-list"></ul>
+
+          <details>
+            <summary>Detection settings</summary>
+            <div class="setting">
+              <label for="setting-sensitivity">
+                <span>Sensitivity</span><output id="setting-sensitivity-value">100%</output>
+              </label>
+              <p>
+                Raise it if faint or clear items are missed. Lower it if shadows or table marks get
+                boxed.
+              </p>
+              <input
+                id="setting-sensitivity"
+                type="range"
+                min="50"
+                max="200"
+                step="10"
+                value="100"
+              />
+            </div>
+            <div class="setting">
+              <label for="setting-min-size">
+                <span>Smallest item</span><output id="setting-min-size-value">0.5%</output>
+              </label>
+              <p>Anything smaller than this share of the photo is ignored.</p>
+              <input id="setting-min-size" type="range" min="0.1" max="5" step="0.1" value="0.5" />
+            </div>
+            <div class="setting">
+              <label for="setting-threshold">
+                <span>Say "not sure" below</span><output id="setting-threshold-value">70%</output>
+              </label>
+              <p>Items the model is less confident about are counted as not sure.</p>
+              <input id="setting-threshold" type="range" min="50" max="95" step="5" value="70" />
+            </div>
+            <div class="setting">
+              <label class="check" for="setting-show-mask">
+                <input id="setting-show-mask" type="checkbox" />
+                <span>Show what the app sees</span>
+              </label>
+              <p>
+                Tints everything the app counted as "not the table". Use it to see why an item was
+                missed, merged with another, or boxed with its shadow.
+              </p>
+            </div>
+            <p class="tip">
+              Changing sensitivity or smallest item scans the photo again and clears your fixes.
+            </p>
+          </details>
+        </section>
+      </div>
+    </main>
+
+    <!-- ============ FIX-AN-ITEM BAR ============ -->
+    <div id="editor" role="dialog" aria-label="Fix this item" hidden>
+      <div class="editor-head">
+        <span id="editor-title">Item</span>
+        <span id="editor-scores"></span>
+      </div>
+      <div class="editor-buttons" id="editor-buttons">
+        <!-- one button per class, added in front of these two by app.js -->
+        <button class="remove" id="btn-remove" type="button">Remove</button>
+        <button class="done" id="btn-done" type="button">Done</button>
+      </div>
+    </div>
+
+    <!-- ============ WEBCAM SNAPSHOT (laptops) ============ -->
+    <div id="webcam-dialog" hidden>
+      <div class="webcam-box">
+        <video id="webcam-video" playsinline muted autoplay></video>
+        <div class="webcam-buttons">
+          <button id="btn-webcam-cancel" class="cancel" type="button">Cancel</button>
+          <button id="btn-webcam-capture" class="capture" type="button">Capture</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Libraries: TensorFlow.js and Teachable Machine -->
+    <script src="lib/tf.min.js"></script>
+    <script src="lib/teachablemachine-image.min.js"></script>
+    <!-- App code -->
+    <script src="js/detector.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>
