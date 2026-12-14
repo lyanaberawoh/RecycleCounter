@@ -251,6 +251,30 @@ button:focus-visible,
   height: auto;
 }
 
+#heat-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#why-panel {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+#why-canvas {
+  width: 112px;
+  height: 112px;
+  border-radius: 10px;
+  flex: none;
+}
+#why-caption {
+  margin: 0;
+  font-size: 14px;
+  color: #c9d4ec;
+}
 #mask-overlay {
   position: absolute;
   inset: 0;
@@ -317,8 +341,7 @@ button:focus-visible,
   border-color: var(--c, #fff);
 }
 .box.unsure {
-  border-color: var(--unsure);
-  border-style: dashed;
+  border-style: dashed; /* colour comes from --c: pink for not sure, grey for "Table?" */
 }
 .box.selected {
   box-shadow:
@@ -582,7 +605,10 @@ summary {
 }
 .editor-buttons {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); /* class buttons, Remove, Done */
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(76px, 1fr)
+  ); /* class buttons, Why?, Remove, Done */
   gap: 8px;
 }
 .editor-buttons button {
@@ -593,6 +619,10 @@ summary {
 .editor-buttons .set-class {
   background: var(--c);
   color: var(--c-ink);
+}
+.editor-buttons .why {
+  background: #ffffff1f;
+  color: #fff;
 }
 .editor-buttons .remove {
   background: #ffffff1f;

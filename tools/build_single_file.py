@@ -26,7 +26,7 @@ model = {
     "weightsBase64": base64.b64encode((root / "model/weights.bin").read_bytes()).decode(),
 }
 
-for src in ["lib/tf.min.js", "lib/teachablemachine-image.min.js", "js/detector.js", "js/app.js"]:
+for src in ["lib/tf.min.js", "lib/teachablemachine-image.min.js", "js/detector.js", "js/heatmap.js", "js/app.js"]:
     tag = f'<script src="{src}"></script>'
     assert html.count(tag) == 1, tag
     inline = script((root / src).read_text(encoding="utf-8"))

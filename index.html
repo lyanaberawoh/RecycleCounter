@@ -83,6 +83,8 @@
               </div>
               <img id="photo-img" alt="Your photo with each found item boxed" hidden />
               <!-- "Show what the app sees": tints everything counted as not-table -->
+              <!-- Material heatmap: the model's opinion of every part of the photo -->
+              <canvas id="heat-overlay" hidden></canvas>
               <canvas id="mask-overlay" hidden></canvas>
               <div id="photo-overlay" hidden>
                 <div id="draw-preview" hidden></div>
@@ -176,6 +178,19 @@
               <input id="setting-threshold" type="range" min="50" max="95" step="5" value="70" />
             </div>
             <div class="setting">
+              <label class="check" for="setting-heatmap">
+                <input id="setting-heatmap" type="checkbox" />
+                <span>Material heatmap</span>
+              </label>
+              <p>
+                Runs the model on overlapping squares across the whole photo and colours each area
+                by the material it sees there, in the class colours; stronger colour means more
+                sure. Each item's label then also uses the heatmap inside its box. Takes a few
+                seconds per photo. If the empty table is coloured, the model has learned the
+                background.
+              </p>
+            </div>
+            <div class="setting">
               <label class="check" for="setting-show-mask">
                 <input id="setting-show-mask" type="checkbox" />
                 <span>Show what the app sees</span>
@@ -199,8 +214,14 @@
         <span id="editor-title">Item</span>
         <span id="editor-scores"></span>
       </div>
+      <!-- "Why?": which parts of this item the model relied on -->
+      <div id="why-panel" hidden>
+        <canvas id="why-canvas" width="224" height="224"></canvas>
+        <p id="why-caption"></p>
+      </div>
       <div class="editor-buttons" id="editor-buttons">
-        <!-- one button per class, added in front of these two by app.js -->
+        <!-- one button per class, added in front of these by app.js -->
+        <button class="why" id="btn-why" type="button">Why?</button>
         <button class="remove" id="btn-remove" type="button">Remove</button>
         <button class="done" id="btn-done" type="button">Done</button>
       </div>
@@ -222,6 +243,7 @@
     <script src="lib/teachablemachine-image.min.js"></script>
     <!-- App code -->
     <script src="js/detector.js"></script>
+    <script src="js/heatmap.js"></script>
     <script src="js/app.js"></script>
   </body>
 </html>

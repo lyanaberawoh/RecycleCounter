@@ -40,6 +40,15 @@
   };
   const SPARE_COLOURS = ["#7b5cd6", "#0f8a8a", "#c2410c", "#5b6478"];
   const UNSURE = { name: "Not sure", colour: "#e0115f", ink: "#ffffff", text: "#e0115f" };
+
+  /**
+   * A class with one of these names means "no item here" – train it in Teachable
+   * Machine with photos of the empty table. It is never counted, gets no total or
+   * button, and is left out of the heatmap colours. Items it wins are shown as a
+   * grey dashed "Table?" box that you can remove or relabel.
+   */
+  const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
+  const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
   const CROP_SIZE = 224; // Teachable Machine image models expect 224 × 224 pixels
 
   const settings = {
@@ -67,6 +76,10 @@
   let liveTimer = null;
   let tracks = []; // items followed from frame to frame
   let scanTimes = []; // for the "scans a second" reading
+
+  // Material heatmap (photo mode only: it needs many model runs)
+  let heatmapOn = false;
+  let photoMap = null; // the heatmap for the current photo, once built
 
   // "Show what the app sees"
   let showMask = false;
@@ -176,15 +189,15 @@
 
   /**
    * The views of each item that the model looks at. One crop can mislead the model:
-   * too much table, a cut-off cap, a reflection on one side. Averaging a tight, a
-   * normal, a loose and a mirrored view gives steadier, more accurate scores.
+   * too much table, a cut-off cap, a reflection on one side. Averaging a normal, a
+   * close, a very close and a mirrored view gives steadier, more accurate scores.
    * Live scan uses only the first view (for speed); following each item across
    * frames does the averaging there.
    */
   const PHOTO_VIEWS = [
     { margin: 1.12, mirror: false },
     { margin: 1.0, mirror: false },
-    { margin: 1.35, mirror: false },
+    { margin: 0.92, mirror: false }, // tighter: less table, which models often mistake for paper
     { margin: 1.12, mirror: true },
   ];
   const LIVE_VIEWS = PHOTO_VIEWS.slice(0, 1);
@@ -222,13 +235,19 @@
     let best = 0;
     for (let k = 1; k < item.scores.length; k++) if (item.scores[k] > item.scores[best]) best = k;
     const score = item.scores[best];
+    if (classes[best].isBackground)
+      return { cls: null, background: true, guess: classes[best], score };
     return score >= settings.threshold
       ? { cls: classes[best], score }
       : { cls: null, guess: classes[best], score };
   }
 
-  const styleOf = (decision) => decision.cls || UNSURE;
-  const nameOf = (decision) => (decision.cls ? decision.cls.name : UNSURE.name);
+  const styleOf = (decision) => decision.cls || (decision.background ? BACKGROUND : UNSURE);
+  const nameOf = (decision) =>
+    decision.cls ? decision.cls.name : decision.background ? BACKGROUND.name : UNSURE.name;
+
+  /** The classes that are real materials (everything except a Background class). */
+  const materials = () => classes.filter((c) => !c.isBackground);
 
   /** Give an element a class's colours, as the CSS variables --c, --c-ink and --c-text. */
   function paint(element, style) {
@@ -244,6 +263,8 @@
     let spare = 0;
     return modelLabels.map((label) => {
       const key = label.trim().toLowerCase();
+      const isBackground = BACKGROUND_NAMES.includes(key);
+      if (isBackground) return { label, key, isBackground, ...BACKGROUND, one: key, many: key };
       const style = CLASS_STYLE[key] || {
         one: key,
         many: key,
@@ -251,7 +272,7 @@
         ink: "#ffffff",
       };
       const name = key.charAt(0).toUpperCase() + key.slice(1); // "paper" → "Paper"
-      return { label, key, name, ...style, text: style.text || style.colour };
+      return { label, key, name, isBackground, ...style, text: style.text || style.colour };
     });
   }
 
@@ -279,7 +300,7 @@
     const chips = $("live-totals");
     tally.replaceChildren();
     chips.replaceChildren();
-    for (const c of classes) {
+    for (const c of materials()) {
       tally.append(makeTile(c.key, c, c.name));
       chips.append(makeChip(c.key, c));
     }
@@ -289,7 +310,7 @@
     // fix-an-item buttons go in front of Remove and Done
     const buttons = $("editor-buttons");
     buttons.querySelectorAll(".set-class").forEach((b) => b.remove());
-    for (const c of classes) {
+    for (const c of materials()) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "set-class";
@@ -297,24 +318,27 @@
       button.textContent = c.name;
       paint(button, c);
       button.addEventListener("click", () => relabelSelected(c.key));
-      buttons.insertBefore(button, $("btn-remove"));
+      buttons.insertBefore(button, $("btn-why"));
     }
   }
 
   /** Count decisions per class. Returns { counts: { plastic: 2, … }, unsure, total }. */
   function tallyUp(decisions) {
-    const counts = Object.fromEntries(classes.map((c) => [c.key, 0]));
+    const counts = Object.fromEntries(materials().map((c) => [c.key, 0]));
     let unsure = 0;
+    let total = 0;
     for (const d of decisions) {
+      if (d.background) continue; // the table, not an item
+      total++;
       if (d.cls) counts[d.cls.key]++;
       else unsure++;
     }
-    return { counts, unsure, total: decisions.length };
+    return { counts, unsure, total };
   }
 
   /** "2 plastic, 3 cans and 1 paper" */
   function describeCounts(counts) {
-    const parts = classes
+    const parts = materials()
       .filter((c) => counts[c.key] > 0)
       .map((c) => plural(counts[c.key], c.one, c.many));
     if (parts.length <= 1) return parts.join("");
@@ -322,7 +346,7 @@
   }
 
   function showTotals({ counts, unsure, total }, live) {
-    for (const c of classes) $(`count-${c.key}`).textContent = counts[c.key];
+    for (const c of materials()) $(`count-${c.key}`).textContent = counts[c.key];
     if (classes.length) $("count-unsure").textContent = unsure;
 
     let headline;
@@ -367,6 +391,99 @@
     if (!canvas.hidden) paintMask(photoMask, canvas);
   }
 
+  /* ---------- Heatmaps (photo mode) ---------- */
+
+  /**
+   * An item's scores: its own cut-out scores, averaged with the material
+   * heatmap inside its box when the heatmap is on.
+   */
+  function combinedScores(item) {
+    if (heatmapOn && photoMap) {
+      const vote = Heatmap.voteInBox(photoMap, item.box);
+      if (vote) return item.cropScores.map((s, k) => (s + vote[k]) / 2);
+    }
+    return item.cropScores;
+  }
+
+  function applyHeatmapVotes() {
+    for (const item of items) if (item.cropScores) item.scores = combinedScores(item);
+  }
+
+  /** Build the material heatmap for the current photo, showing progress. */
+  async function buildPhotoMap() {
+    const width = photo.naturalWidth;
+    const height = photo.naturalHeight;
+    // window about one item across: the middle-sized item found, else 30% of the photo
+    const sides = items
+      .map((it) => Math.max(it.box.w * width, it.box.h * height))
+      .sort((a, b) => a - b);
+    const windowSide = sides.length
+      ? sides[sides.length >> 1] * 1.12
+      : Math.min(width, height) * 0.3;
+
+    const busy = $("photo-busy");
+    busy.hidden = false;
+    photoMap = await Heatmap.materialMap(
+      scoreCrop,
+      labels.length,
+      photo,
+      width,
+      height,
+      windowSide,
+      background,
+      (done) => (busy.textContent = `Building heatmap… ${Math.round(done * 100)}%`),
+    );
+  }
+
+  function updateHeatOverlay() {
+    const canvas = $("heat-overlay");
+    canvas.hidden = !(heatmapOn && photoMap);
+    if (!canvas.hidden) {
+      Heatmap.drawMaterialMap(
+        photoMap,
+        canvas,
+        classes.map((c) => (c.isBackground ? null : c.colour)),
+      );
+    }
+  }
+
+  /** "Why?": show which parts of the selected item the model relied on. */
+  let whyToken = 0;
+  async function explainSelected() {
+    if (selected < 0 || !model) return;
+    const token = ++whyToken; // a newer request cancels this one
+    const item = items[selected];
+    const decision = decide(item);
+    const cls = decision.cls || decision.guess;
+    const classIndex = classes.indexOf(cls);
+    const crop = cropSquare(item.box, photo, photo.naturalWidth, photo.naturalHeight, background);
+
+    const panel = $("why-panel");
+    const caption = $("why-caption");
+    panel.hidden = false;
+    const canvas = $("why-canvas");
+    canvas.getContext("2d").drawImage(crop, 0, 0, 224, 224);
+    caption.textContent = "Working… 0%";
+
+    const occlusion = await Heatmap.occlusionMap(
+      scoreCrop,
+      crop,
+      classIndex,
+      background,
+      (done) => {
+        if (token === whyToken) caption.textContent = `Working… ${Math.round(done * 100)}%`;
+      },
+    );
+    if (token !== whyToken || panel.hidden) return;
+    Heatmap.drawOcclusion(occlusion, crop, canvas);
+    caption.textContent = cls.isBackground
+      ? "Red = the parts that made the model think this is just table. " +
+        "If red covers a real item, add photos like it to that item's class in Teachable Machine."
+      : `Red = the parts the model relied on to say ${cls.name.toLowerCase()} ` +
+        `(${Math.round(occlusion.base * 100)}% from this view). ` +
+        "Red on the table instead of the item means it learned the background.";
+  }
+
   /* ---------- 5. Photo mode: load, find, draw ---------- */
 
   function loadPhotoFile(file) {
@@ -406,12 +523,18 @@
       minSizePercent: settings.minSizePercent,
     });
     background = result.background;
+    photoMap = null;
     photoMask = result.mask;
     updatePhotoMask();
     items = result.boxes.map((box) => ({ box }));
 
     busy.textContent = `Checking ${plural(items.length, "item", "items")}…`;
     for (const item of items) await classifyPhotoItem(item);
+    if (heatmapOn) {
+      await buildPhotoMap();
+      applyHeatmapVotes();
+    }
+    updateHeatOverlay();
     busy.hidden = true;
     renderPhoto();
   }
@@ -425,7 +548,8 @@
       background,
       PHOTO_VIEWS,
     );
-    item.scores = scores;
+    item.cropScores = scores;
+    item.scores = combinedScores(item);
 
     // small picture for the list
     const thumb = document.createElement("canvas");
@@ -488,7 +612,9 @@
         ? "Set by you"
         : decision.cls
           ? "Model"
-          : `Leaning ${decision.guess.name.toLowerCase()}`;
+          : decision.background
+            ? "Looks like table: remove it if the spot is empty"
+            : `Leaning ${decision.guess.name.toLowerCase()}`;
       middle.append(nameEl, source);
       const score = document.createElement("div");
       score.className = "score";
@@ -511,13 +637,16 @@
       .map((c, k) => `${c.name} ${Math.round(item.scores[k] * 100)}%`)
       .join(" · ");
     $("editor").hidden = false;
+    $("why-panel").hidden = true;
     renderPhoto();
     $("editor-buttons").querySelector("button").focus({ preventScroll: true });
   }
 
   function closeEditor() {
     selected = -1;
+    whyToken++; // stop any "Why?" still working
     $("editor").hidden = true;
+    $("why-panel").hidden = true;
     renderPhoto();
   }
 
@@ -657,7 +786,7 @@
   }
 
   // only show items seen in at least 2 scans, so one-frame glitches never count
-  const visibleTracks = () => tracks.filter((t) => t.hits >= 2);
+  const visibleTracks = () => tracks.filter((t) => t.hits >= 2 && !decide(t).background);
 
   function drawLiveBoxes() {
     const rect = liveCanvas.getBoundingClientRect();
@@ -714,7 +843,7 @@
     showTotals(totals, true);
 
     // chips on the camera view: every class, plus "not sure" only when there are some
-    for (const c of classes) {
+    for (const c of materials()) {
       $(`live-total-${c.key}`).textContent = plural(totals.counts[c.key], c.one, c.many);
     }
     $("live-total-unsure").textContent = `${totals.unsure} not sure`;
@@ -984,6 +1113,19 @@
     (v) => `${v}%`,
     false,
   );
+
+  $("btn-why").addEventListener("click", explainSelected);
+
+  $("setting-heatmap").addEventListener("change", async (event) => {
+    heatmapOn = event.target.checked;
+    if (heatmapOn && photo && model && !photoMap && items.length) {
+      await buildPhotoMap();
+      $("photo-busy").hidden = true;
+    }
+    applyHeatmapVotes();
+    updateHeatOverlay();
+    renderPhoto();
+  });
 
   $("setting-show-mask").addEventListener("change", (event) => {
     showMask = event.target.checked;
