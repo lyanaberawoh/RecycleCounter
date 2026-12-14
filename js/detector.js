@@ -416,6 +416,15 @@ const Detector = (() => {
       Math.round(clamp(surfaceAt(c, 0.5, (0.5 * height) / width))),
     );
 
+    // Is the table coloured (wood, a coloured mat) or neutral (white, grey)?
+    // On a coloured table, outlines are found by COLOUR changes, so the sharp
+    // edge of a patch of sunlight (a brightness change only) is not mistaken
+    // for an item. On a neutral table colour can't separate things, so
+    // brightness is used.
+    const [bR, bG, bB] = background;
+    const colourfulTable =
+      (Math.max(bR, bG, bB) - Math.min(bR, bG, bB)) / (Math.max(bR, bG, bB) + 1) > 0.2;
+
     // Steps 3–4 run twice. Pass 1 learns the background from the edge strip only.
     // Pass 2 re-learns it from ALL the table between the items that pass 1 found,
     // which copes much better with uneven light (bright middle, dark corners).
@@ -440,9 +449,11 @@ const Detector = (() => {
     /** Steps 3–4 for one background estimate: returns the tidied mask. */
     function markItems([sR, sG, sB], backgroundPoints) {
       // Step 3a – how different is each pixel from the background?
-      // A shadow is darker but keeps the background's colour, so it scores low.
+      // Shadow (darker) and sunlight (brighter) keep the table's colour, so they score low.
       const difference = new Float32Array(total);
-      const gray = new Float32Array(total);
+      const gray = new Float32Array(total); // brightness, for edges on a neutral table
+      const hueA = new Float32Array(total); // colour without brightness (red share),
+      const hueB = new Float32Array(total); // and green share, for edges on a coloured table
       for (let i = 0; i < total; i++) {
         const x = (i % width) / width;
         const y = Math.floor(i / width) / width;
@@ -464,31 +475,39 @@ const Detector = (() => {
             green[i] / sumPixel - bg / sumBack,
             blue[i] / sumPixel - bb / sumBack,
           );
-        if (brightness > 0.3 && brightness < 0.92 && colourShift < 8) diff *= 0.3; // looks like shadow
+        const lightingOnly =
+          (brightness > 0.3 && brightness < 0.92) || (brightness > 1.08 && brightness < 3);
+        if (lightingOnly && colourShift < 8) diff *= 0.3; // shadow or sunlight, not an item
         difference[i] = diff;
         gray[i] = 0.299 * red[i] + 0.587 * green[i] + 0.114 * blue[i];
+        hueA[i] = (510 * red[i]) / sumPixel;
+        hueB[i] = (510 * green[i]) / sumPixel;
       }
 
       // Step 3b – how strong is the edge at each pixel? (Sobel filter)
+      // Coloured table: edges in colour only. Neutral table: edges in brightness.
+      const sobel = (img, i) => {
+        const gx =
+          img[i - width + 1] +
+          2 * img[i + 1] +
+          img[i + width + 1] -
+          img[i - width - 1] -
+          2 * img[i - 1] -
+          img[i + width - 1];
+        const gy =
+          img[i + width - 1] +
+          2 * img[i + width] +
+          img[i + width + 1] -
+          img[i - width - 1] -
+          2 * img[i - width] -
+          img[i - width + 1];
+        return Math.abs(gx) + Math.abs(gy);
+      };
       const edge = new Float32Array(total);
       for (let y = 1; y < height - 1; y++) {
         for (let x = 1; x < width - 1; x++) {
           const i = y * width + x;
-          const gx =
-            gray[i - width + 1] +
-            2 * gray[i + 1] +
-            gray[i + width + 1] -
-            gray[i - width - 1] -
-            2 * gray[i - 1] -
-            gray[i + width - 1];
-          const gy =
-            gray[i + width - 1] +
-            2 * gray[i + width] +
-            gray[i + width + 1] -
-            gray[i - width - 1] -
-            2 * gray[i - width] -
-            gray[i - width + 1];
-          edge[i] = Math.abs(gx) + Math.abs(gy);
+          edge[i] = colourfulTable ? sobel(hueA, i) + sobel(hueB, i) : sobel(gray, i);
         }
       }
 
@@ -513,7 +532,7 @@ const Detector = (() => {
       const r = Math.max(2, Math.round(Math.min(width, height) * 0.014));
       marked = erode(dilate(marked, width, height, r), width, height, r); // close small gaps in outlines
       fillHoles(marked, width, height); // make shapes solid
-      return dilate(erode(marked, width, height, 1), width, height, 1); // remove tiny specks
+      return dilate(erode(marked, width, height, 3), width, height, 3); // remove specks and thin slivers
     }
 
     // Step 5 – group touching marked pixels into blobs, and
