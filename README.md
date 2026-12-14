@@ -16,6 +16,14 @@ and paper), using a Teachable Machine image model.
 | `tools/build_single_file.py` | Packs everything into one offline HTML file |
 | `Recycling counter.html` | That single file, ready to double-click |
 
+## What it does
+
+Take or choose a photo. The app finds each item, labels it with the model, and
+shows the breakdown: a count per category, each category's share of the items
+(bar and percentages), and a list of items with the model's confidence. Tap any
+item to correct it. **Copy summary** copies the result as text; **Download CSV**
+saves one row per item (category, confidence, and whether you or the model set it).
+
 ## Running it
 
 - **Single file:** open `Recycling counter.html` in Chrome or Edge. Works offline.
@@ -47,6 +55,8 @@ pink is what the app counted as "not the table":
 - two items inside one pink shape → move them apart; items that touch along a
   straight edge, or a tight cluster, can't be told apart by shape
 - a pink patch on empty table → lower **Sensitivity**, or even out the lighting
+- strong sunlight through a window can still confuse it on a white or grey table;
+  on a coloured table (e.g. wood) sun patches and shadows are ignored
 
 If the boxes are right but the labels are wrong, that is the model: add more
 training photos in Teachable Machine that look like the app's cut-outs (one item,

@@ -47,7 +47,7 @@
    */
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
-  const APP_VERSION = "v6 · tested on real photos"; // shown in the status pill, to check which code a phone loaded
+  const APP_VERSION = "v7 · breakdown and export"; // shown in the status pill, to check which code a phone loaded
   const CROP_SIZE = 224; // Teachable Machine image models expect 224 × 224 pixels
 
   const settings = {
@@ -323,6 +323,109 @@
     $("summary-detail").textContent = total
       ? `${plural(total, "item", "items")} found${unsure ? ` · ${unsure} not sure, tap to fix` : ""}.`
       : "Try a plainer background, spread the items out, or raise the sensitivity. You can also add items by hand.";
+    showBreakdown(counts, unsure, total);
+  }
+
+  /** The share of each category: a bar split by colour, and a key with counts and percentages. */
+  function showBreakdown(counts, unsure, total) {
+    $("breakdown").hidden = !total;
+    $("export").hidden = !total;
+    $("export-note").textContent = "";
+    if (!total) return;
+
+    const parts = materials().map((c) => ({ style: c, name: c.name, n: counts[c.key] }));
+    if (unsure) parts.push({ style: UNSURE, name: UNSURE.name, n: unsure });
+
+    const bar = $("share-bar");
+    const key = $("share-key");
+    bar.replaceChildren();
+    key.replaceChildren();
+    for (const part of parts) {
+      const share = part.n / total;
+      if (part.n) {
+        const segment = document.createElement("span");
+        segment.style.width = `${share * 100}%`;
+        paint(segment, part.style);
+        bar.append(segment);
+      }
+      const row = document.createElement("li");
+      const swatch = document.createElement("i");
+      paint(swatch, part.style);
+      const label = document.createElement("span");
+      label.textContent = `${part.name} `;
+      const figure = document.createElement("b");
+      figure.textContent = `${part.n} · ${Math.round(share * 100)}%`;
+      row.append(swatch, label, figure);
+      key.append(row);
+    }
+    bar.setAttribute("aria-label", parts.map((p) => `${p.name} ${p.n} of ${total}`).join(", "));
+  }
+
+  /* ---------- Taking the results away: Copy summary / Download CSV ---------- */
+
+  /** One row per item in the current photo: number, category, confidence, who decided. */
+  function resultRows() {
+    return items.map((item, index) => {
+      const decision = decide(item);
+      return {
+        number: index + 1,
+        category: nameOf(decision),
+        guess: decision.cls ? "" : decision.guess ? decision.guess.name : "",
+        confidence: decision.score == null ? "" : decision.score.toFixed(2),
+        decidedBy: item.override ? "you" : "model",
+      };
+    });
+  }
+
+  function summaryText() {
+    const lines = [
+      `Recycling count: ${$("summary").textContent}`,
+      $("summary-detail").textContent,
+      "",
+    ];
+    for (const row of resultRows()) {
+      const pct = row.confidence ? ` (${Math.round(row.confidence * 100)}%)` : "";
+      const note =
+        row.decidedBy === "you"
+          ? " (set by you)"
+          : row.guess
+            ? `, leaning ${row.guess.toLowerCase()}`
+            : "";
+      lines.push(`${row.number}. ${row.category}${pct}${note}`);
+    }
+    return lines.join("\n");
+  }
+
+  async function copySummary() {
+    try {
+      await navigator.clipboard.writeText(summaryText());
+      $("export-note").textContent = "Copied";
+    } catch (error) {
+      $("export-note").textContent = "Copying isn't allowed here. Use Download CSV instead.";
+    }
+  }
+
+  function downloadCsv() {
+    const quote = (value) => `"${String(value).replace(/"/g, '""')}"`;
+    const header = ["item", "category", "best_guess_if_not_sure", "confidence", "decided_by"];
+    const lines = [header.join(",")];
+    for (const row of resultRows()) {
+      lines.push(
+        [row.number, row.category, row.guess, row.confidence, row.decidedBy].map(quote).join(","),
+      );
+    }
+    const blob = new Blob([lines.join("\r\n")], { type: "text/csv" });
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `recycling-count-${stamp}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    $("export-note").textContent = "Downloaded";
   }
 
   /* ---------- "Show what the app sees" ---------- */
@@ -614,6 +717,8 @@
 
   // photo tools and the fix-an-item bar
   $("btn-rescan").addEventListener("click", scanPhoto);
+  $("btn-copy").addEventListener("click", copySummary);
+  $("btn-csv").addEventListener("click", downloadCsv);
   $("btn-add-item").addEventListener("click", () => {
     closeEditor();
     setDrawingMode(!drawingMode);

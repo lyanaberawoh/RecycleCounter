@@ -107,6 +107,18 @@
           <!-- one coloured total per class + "Not sure", filled in by app.js -->
           <div class="tally" id="tally"></div>
 
+          <!-- each category's share of the items found: a bar and a key, filled in by app.js -->
+          <div id="breakdown" hidden>
+            <div class="share-bar" id="share-bar" role="img"></div>
+            <ul class="share-key" id="share-key"></ul>
+          </div>
+
+          <div class="export" id="export" hidden>
+            <button id="btn-copy" type="button">Copy summary</button>
+            <button id="btn-csv" type="button">Download CSV</button>
+            <span id="export-note" role="status"></span>
+          </div>
+
           <ul id="item-list"></ul>
 
           <details>

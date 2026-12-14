@@ -373,6 +373,59 @@ button:focus-visible,
   font-weight: 600;
 }
 
+/* Breakdown: each category's share */
+#breakdown {
+  margin-top: 14px;
+}
+.share-bar {
+  display: flex;
+  height: 14px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--line);
+}
+.share-bar span {
+  height: 100%;
+  background: var(--c);
+}
+.share-key {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 14px;
+}
+.share-key li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.share-key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--c);
+}
+.share-key b {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Copy summary / Download CSV */
+.export {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 14px;
+}
+#export-note {
+  font-size: 14px;
+  color: var(--muted);
+}
+
 #item-list {
   list-style: none;
   padding: 0;
