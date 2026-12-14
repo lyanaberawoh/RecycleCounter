@@ -6,11 +6,9 @@
      2. Loading the Teachable Machine model
      3. Classifying one item (crop → model → label)
      4. Classes, controls and counts
-     5. Photo mode: load a photo, find items, draw boxes
-     6. Photo mode: fixing mistakes (relabel, remove, add)
-     7. Live scan: camera, tracking, drawing
-     8. Switching between Photo and Live scan
-     9. Connecting buttons, sliders and inputs
+     5. Photo: load a photo, find items, draw boxes
+     6. Fixing mistakes (relabel, remove, add)
+     7. Connecting buttons, sliders and inputs
    ========================================================= */
 
 (() => {
@@ -44,7 +42,7 @@
   /**
    * A class with one of these names means "no item here" – train it in Teachable
    * Machine with photos of the empty table. It is never counted, gets no total or
-   * button, and is left out of the heatmap colours. Items it wins are shown as a
+   * button. Items it wins are shown as a
    * grey dashed "Table?" box that you can remove or relabel.
    */
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
@@ -68,24 +66,9 @@
   let selected = -1; // index of the item being fixed
   let drawingMode = false;
 
-  // Live scan
-  let liveRunning = false;
-  let liveStream = null;
-  let liveFacing = "environment"; // back camera on phones
-  let liveBusy = false;
-  let liveTimer = null;
-  let tracks = []; // items followed from frame to frame
-  let scanTimes = []; // for the "scans a second" reading
-
-  // Material heatmap (photo mode only: it needs many model runs)
-  let heatmapOn = false;
-  let photoMap = null; // the heatmap for the current photo, once built
-
   // "Show what the app sees"
   let showMask = false;
   let photoMask = null; // the detector's mask for the current photo
-  let liveMask = null; // … and for the latest live frame
-  const liveMaskCanvas = document.createElement("canvas");
 
   function setStatus(text, kind = "") {
     $("status").className = kind;
@@ -191,8 +174,6 @@
    * The views of each item that the model looks at. One crop can mislead the model:
    * too much table, a cut-off cap, a reflection on one side. Averaging a normal, a
    * close, a very close and a mirrored view gives steadier, more accurate scores.
-   * Live scan uses only the first view (for speed); following each item across
-   * frames does the averaging there.
    */
   const PHOTO_VIEWS = [
     { margin: 1.12, mirror: false },
@@ -200,7 +181,6 @@
     { margin: 0.92, mirror: false }, // tighter: less table, which models often mistake for paper
     { margin: 1.12, mirror: true },
   ];
-  const LIVE_VIEWS = PHOTO_VIEWS.slice(0, 1);
 
   /** Score an item from several views and average. Returns { scores, crop } (crop = first view). */
   async function scoreItem(box, source, srcWidth, srcHeight, fillColour, views) {
@@ -276,7 +256,7 @@
     });
   }
 
-  /** Make one total, one fix button and one live chip per class. */
+  /** Make one total and one fix button per class. */
   function buildClassControls() {
     const makeTile = (key, style, name) => {
       const tile = document.createElement("div");
@@ -289,23 +269,10 @@
       tile.append(number, caption);
       return tile;
     };
-    const makeChip = (key, style) => {
-      const chip = document.createElement("b");
-      chip.id = `live-total-${key}`;
-      paint(chip, style);
-      return chip;
-    };
-
     const tally = $("tally");
-    const chips = $("live-totals");
     tally.replaceChildren();
-    chips.replaceChildren();
-    for (const c of materials()) {
-      tally.append(makeTile(c.key, c, c.name));
-      chips.append(makeChip(c.key, c));
-    }
+    for (const c of materials()) tally.append(makeTile(c.key, c, c.name));
     tally.append(makeTile("unsure", UNSURE, UNSURE.name));
-    chips.append(makeChip("unsure", UNSURE));
 
     // fix-an-item buttons go in front of Remove and Done
     const buttons = $("editor-buttons");
@@ -318,7 +285,7 @@
       button.textContent = c.name;
       paint(button, c);
       button.addEventListener("click", () => relabelSelected(c.key));
-      buttons.insertBefore(button, $("btn-why"));
+      buttons.insertBefore(button, $("btn-remove"));
     }
   }
 
@@ -345,26 +312,16 @@
     return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
   }
 
-  function showTotals({ counts, unsure, total }, live) {
+  function showTotals({ counts, unsure, total }) {
     for (const c of materials()) $(`count-${c.key}`).textContent = counts[c.key];
     if (classes.length) $("count-unsure").textContent = unsure;
 
-    let headline;
-    if (!total) headline = live ? "Looking…" : "No items found";
-    else headline = describeCounts(counts) || "Nothing certain";
-    $("summary").textContent = headline;
-
-    let detail;
-    if (live) {
-      detail = total
-        ? `${plural(total, "item", "items")} in view${unsure ? ` · ${unsure} not sure` : ""}. Hold steady.`
-        : "No items in view yet. Spread them out on a plain surface.";
-    } else {
-      detail = total
-        ? `${plural(total, "item", "items")} found${unsure ? ` · ${unsure} not sure, tap to fix` : ""}.`
-        : "Try a plainer background, spread the items out, or raise the sensitivity. You can also add items by hand.";
-    }
-    $("summary-detail").textContent = detail;
+    $("summary").textContent = total
+      ? describeCounts(counts) || "Nothing certain"
+      : "No items found";
+    $("summary-detail").textContent = total
+      ? `${plural(total, "item", "items")} found${unsure ? ` · ${unsure} not sure, tap to fix` : ""}.`
+      : "Try a plainer background, spread the items out, or raise the sensitivity. You can also add items by hand.";
   }
 
   /* ---------- "Show what the app sees" ---------- */
@@ -391,100 +348,7 @@
     if (!canvas.hidden) paintMask(photoMask, canvas);
   }
 
-  /* ---------- Heatmaps (photo mode) ---------- */
-
-  /**
-   * An item's scores: its own cut-out scores, averaged with the material
-   * heatmap inside its box when the heatmap is on.
-   */
-  function combinedScores(item) {
-    if (heatmapOn && photoMap) {
-      const vote = Heatmap.voteInBox(photoMap, item.box);
-      if (vote) return item.cropScores.map((s, k) => (s + vote[k]) / 2);
-    }
-    return item.cropScores;
-  }
-
-  function applyHeatmapVotes() {
-    for (const item of items) if (item.cropScores) item.scores = combinedScores(item);
-  }
-
-  /** Build the material heatmap for the current photo, showing progress. */
-  async function buildPhotoMap() {
-    const width = photo.naturalWidth;
-    const height = photo.naturalHeight;
-    // window about one item across: the middle-sized item found, else 30% of the photo
-    const sides = items
-      .map((it) => Math.max(it.box.w * width, it.box.h * height))
-      .sort((a, b) => a - b);
-    const windowSide = sides.length
-      ? sides[sides.length >> 1] * 1.12
-      : Math.min(width, height) * 0.3;
-
-    const busy = $("photo-busy");
-    busy.hidden = false;
-    photoMap = await Heatmap.materialMap(
-      scoreCrop,
-      labels.length,
-      photo,
-      width,
-      height,
-      windowSide,
-      background,
-      (done) => (busy.textContent = `Building heatmap… ${Math.round(done * 100)}%`),
-    );
-  }
-
-  function updateHeatOverlay() {
-    const canvas = $("heat-overlay");
-    canvas.hidden = !(heatmapOn && photoMap);
-    if (!canvas.hidden) {
-      Heatmap.drawMaterialMap(
-        photoMap,
-        canvas,
-        classes.map((c) => (c.isBackground ? null : c.colour)),
-      );
-    }
-  }
-
-  /** "Why?": show which parts of the selected item the model relied on. */
-  let whyToken = 0;
-  async function explainSelected() {
-    if (selected < 0 || !model) return;
-    const token = ++whyToken; // a newer request cancels this one
-    const item = items[selected];
-    const decision = decide(item);
-    const cls = decision.cls || decision.guess;
-    const classIndex = classes.indexOf(cls);
-    const crop = cropSquare(item.box, photo, photo.naturalWidth, photo.naturalHeight, background);
-
-    const panel = $("why-panel");
-    const caption = $("why-caption");
-    panel.hidden = false;
-    const canvas = $("why-canvas");
-    canvas.getContext("2d").drawImage(crop, 0, 0, 224, 224);
-    caption.textContent = "Working… 0%";
-
-    const occlusion = await Heatmap.occlusionMap(
-      scoreCrop,
-      crop,
-      classIndex,
-      background,
-      (done) => {
-        if (token === whyToken) caption.textContent = `Working… ${Math.round(done * 100)}%`;
-      },
-    );
-    if (token !== whyToken || panel.hidden) return;
-    Heatmap.drawOcclusion(occlusion, crop, canvas);
-    caption.textContent = cls.isBackground
-      ? "Red = the parts that made the model think this is just table. " +
-        "If red covers a real item, add photos like it to that item's class in Teachable Machine."
-      : `Red = the parts the model relied on to say ${cls.name.toLowerCase()} ` +
-        `(${Math.round(occlusion.base * 100)}% from this view). ` +
-        "Red on the table instead of the item means it learned the background.";
-  }
-
-  /* ---------- 5. Photo mode: load, find, draw ---------- */
+  /* ---------- 5. Photo: load, find, draw ---------- */
 
   function loadPhotoFile(file) {
     if (!file || !file.type.startsWith("image/")) return;
@@ -523,18 +387,12 @@
       minSizePercent: settings.minSizePercent,
     });
     background = result.background;
-    photoMap = null;
     photoMask = result.mask;
     updatePhotoMask();
     items = result.boxes.map((box) => ({ box }));
 
     busy.textContent = `Checking ${plural(items.length, "item", "items")}…`;
     for (const item of items) await classifyPhotoItem(item);
-    if (heatmapOn) {
-      await buildPhotoMap();
-      applyHeatmapVotes();
-    }
-    updateHeatOverlay();
     busy.hidden = true;
     renderPhoto();
   }
@@ -548,8 +406,7 @@
       background,
       PHOTO_VIEWS,
     );
-    item.cropScores = scores;
-    item.scores = combinedScores(item);
+    item.scores = scores;
 
     // small picture for the list
     const thumb = document.createElement("canvas");
@@ -624,10 +481,10 @@
       list.append(row);
     });
 
-    showTotals(tallyUp(decisions), false);
+    showTotals(tallyUp(decisions));
   }
 
-  /* ---------- 6. Photo mode: fixing mistakes ---------- */
+  /* ---------- 6. Fixing mistakes ---------- */
 
   function openEditor(index) {
     selected = index;
@@ -637,16 +494,13 @@
       .map((c, k) => `${c.name} ${Math.round(item.scores[k] * 100)}%`)
       .join(" · ");
     $("editor").hidden = false;
-    $("why-panel").hidden = true;
     renderPhoto();
     $("editor-buttons").querySelector("button").focus({ preventScroll: true });
   }
 
   function closeEditor() {
     selected = -1;
-    whyToken++; // stop any "Why?" still working
     $("editor").hidden = true;
-    $("why-panel").hidden = true;
     renderPhoto();
   }
 
@@ -729,301 +583,7 @@
     });
   }
 
-  /* ---------- 7. Live scan ---------- */
-
-  const liveVideo = $("live-video");
-  const liveCanvas = $("live-canvas");
-  const frameCanvas = document.createElement("canvas"); // copy of the current video frame
-
-  /** How much two boxes overlap: 0 = not at all, 1 = exactly the same. */
-  function overlap(a, b) {
-    const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
-    const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
-    const inter = ix * iy;
-    return inter / (a.w * a.h + b.w * b.h - inter);
-  }
-
-  const blendBoxes = (a, b, k) => ({
-    x: a.x + (b.x - a.x) * k,
-    y: a.y + (b.y - a.y) * k,
-    w: a.w + (b.w - a.w) * k,
-    h: a.h + (b.h - a.h) * k,
-  });
-
-  /**
-   * Tracking: match this frame's items to the ones already being followed.
-   * Matched items get smoothed boxes and scores (no flicker); unmatched
-   * new items start a track; tracks missing for 3 scans are dropped.
-   */
-  function updateTracks(detections) {
-    const used = new Set();
-    for (const track of tracks) {
-      let bestIndex = -1;
-      let bestOverlap = 0.2;
-      detections.forEach((d, j) => {
-        if (used.has(j)) return;
-        const o = overlap(track.box, d.box);
-        if (o > bestOverlap) {
-          bestOverlap = o;
-          bestIndex = j;
-        }
-      });
-      if (bestIndex >= 0) {
-        const d = detections[bestIndex];
-        used.add(bestIndex);
-        track.box = blendBoxes(track.box, d.box, 0.5);
-        track.scores = track.scores.map((s, k) => s * 0.65 + d.scores[k] * 0.35);
-        track.hits++;
-        track.misses = 0;
-      } else {
-        track.misses++;
-      }
-    }
-    tracks = tracks.filter((t) => t.misses <= 2);
-    detections.forEach((d, j) => {
-      if (!used.has(j)) tracks.push({ box: d.box, scores: d.scores, hits: 1, misses: 0 });
-    });
-  }
-
-  // only show items seen in at least 2 scans, so one-frame glitches never count
-  const visibleTracks = () => tracks.filter((t) => t.hits >= 2 && !decide(t).background);
-
-  function drawLiveBoxes() {
-    const rect = liveCanvas.getBoundingClientRect();
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.round(rect.width * dpr);
-    const h = Math.round(rect.height * dpr);
-    if (liveCanvas.width !== w || liveCanvas.height !== h) {
-      liveCanvas.width = w;
-      liveCanvas.height = h;
-    }
-    const ctx = liveCanvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, rect.width, rect.height);
-    ctx.font = "600 13px system-ui, sans-serif";
-
-    if (showMask && liveMask) {
-      paintMask(liveMask, liveMaskCanvas);
-      ctx.drawImage(liveMaskCanvas, 0, 0, rect.width, rect.height);
-    }
-
-    visibleTracks().forEach((track, index) => {
-      const decision = decide(track);
-      const style = styleOf(decision);
-      const x = track.box.x * rect.width;
-      const y = track.box.y * rect.height;
-      const bw = track.box.w * rect.width;
-      const bh = track.box.h * rect.height;
-
-      // the box (dashed when not sure)
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = style.colour;
-      ctx.setLineDash(decision.cls ? [] : [7, 5]);
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(x, y, bw, bh, 8);
-      else ctx.rect(x, y, bw, bh);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // the label above it (or below, if there is no room)
-      const text = `${index + 1} ${nameOf(decision)} ${Math.round(decision.score * 100)}%`;
-      const tagWidth = ctx.measureText(text).width + 12;
-      let tagY = y - 22;
-      if (tagY < 2) tagY = y + bh + 2;
-      const tagX = Math.min(x, rect.width - tagWidth - 2);
-      ctx.fillStyle = style.colour;
-      ctx.fillRect(tagX, tagY, tagWidth, 20);
-      ctx.fillStyle = style.ink;
-      ctx.fillText(text, tagX + 6, tagY + 14);
-    });
-  }
-
-  function showLiveTotals() {
-    const totals = tallyUp(visibleTracks().map(decide));
-    showTotals(totals, true);
-
-    // chips on the camera view: every class, plus "not sure" only when there are some
-    for (const c of materials()) {
-      $(`live-total-${c.key}`).textContent = plural(totals.counts[c.key], c.one, c.many);
-    }
-    $("live-total-unsure").textContent = `${totals.unsure} not sure`;
-    $("live-total-unsure").hidden = !totals.unsure;
-    $("live-totals").hidden = false;
-  }
-
-  /** One live scan: copy the frame → find items → classify each → track → draw. */
-  async function liveScanOnce() {
-    const width = liveVideo.videoWidth;
-    const height = liveVideo.videoHeight;
-    if (frameCanvas.width !== width || frameCanvas.height !== height) {
-      frameCanvas.width = width;
-      frameCanvas.height = height;
-    }
-    frameCanvas.getContext("2d").drawImage(liveVideo, 0, 0, width, height);
-
-    const result = Detector.findItems(frameCanvas, width, height, {
-      processSize: 300, // a bit smaller than photo mode, for speed
-      sensitivity: settings.sensitivity,
-      minSizePercent: settings.minSizePercent,
-    });
-
-    liveMask = result.mask;
-    const detections = [];
-    for (const box of result.boxes.slice(0, 12)) {
-      const { scores } = await scoreItem(
-        box,
-        frameCanvas,
-        width,
-        height,
-        result.background,
-        LIVE_VIEWS,
-      );
-      detections.push({ box, scores });
-    }
-
-    updateTracks(detections);
-    drawLiveBoxes();
-    showLiveTotals();
-
-    const now = performance.now();
-    scanTimes.push(now);
-    scanTimes = scanTimes.filter((t) => now - t < 2000);
-    setStatus(`Live scan running · ${(scanTimes.length / 2).toFixed(1)} scans a second`, "ok");
-  }
-
-  /** The live loop: scan whenever the previous scan has finished. */
-  async function liveLoop() {
-    if (!liveRunning) return;
-    const ready = model && liveVideo.readyState >= 2 && liveVideo.videoWidth && !document.hidden;
-    if (!liveBusy && ready) {
-      liveBusy = true;
-      try {
-        await liveScanOnce();
-      } catch (error) {
-        console.error(error);
-      } finally {
-        liveBusy = false;
-      }
-    }
-    liveTimer = setTimeout(liveLoop, 40);
-  }
-
-  async function startLive() {
-    stopLive(true);
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      setStatus(
-        "Live scan needs the camera, which only opens from an https:// link or a file opened on a computer.",
-        "err",
-      );
-      return;
-    }
-    try {
-      liveStream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: liveFacing }, width: { ideal: 960 }, height: { ideal: 720 } },
-      });
-    } catch (error) {
-      setStatus(
-        error.name === "NotAllowedError"
-          ? "Camera access was blocked. Allow it for this page and try again."
-          : `No camera could be opened (${error.name}).`,
-        "err",
-      );
-      return;
-    }
-
-    liveVideo.srcObject = liveStream;
-    liveVideo.hidden = false;
-    $("live-hint").hidden = true;
-    $("live-stage").classList.add("running");
-    await liveVideo.play().catch(() => {});
-
-    $("btn-live-start").textContent = "Stop";
-    $("btn-live-freeze").disabled = false;
-    $("results-label").innerHTML = '<span class="live-dot"></span>Live count';
-    $("item-list").hidden = true;
-
-    const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(
-      (d) => d.kind === "videoinput",
-    );
-    $("btn-live-flip").hidden = cameras.length < 2;
-
-    setStatus(model ? "Live scan running" : "Waiting for the model…", "ok");
-    navigator.wakeLock?.request("screen").catch(() => {}); // keep the screen on if allowed
-
-    tracks = [];
-    scanTimes = [];
-    liveRunning = true;
-    liveLoop();
-  }
-
-  function stopLive(quiet) {
-    liveRunning = false;
-    clearTimeout(liveTimer);
-    liveStream?.getTracks().forEach((track) => track.stop());
-    liveStream = null;
-    $("btn-live-start").textContent = "Start live scan";
-    $("btn-live-freeze").disabled = true;
-    $("live-totals").hidden = true;
-    if (!quiet) {
-      liveVideo.hidden = true;
-      $("live-hint").hidden = false;
-      $("live-stage").classList.remove("running");
-      tracks = [];
-      drawLiveBoxes();
-      setStatus("Live scan stopped", "ok");
-    }
-  }
-
-  /** Freeze & fix: take the current frame into Photo mode. */
-  function freezeLiveFrame() {
-    if (!liveVideo.videoWidth) return;
-    const canvas = document.createElement("canvas");
-    canvas.width = liveVideo.videoWidth;
-    canvas.height = liveVideo.videoHeight;
-    canvas.getContext("2d").drawImage(liveVideo, 0, 0);
-    canvas.toBlob(
-      (blob) => {
-        setMode("photo");
-        loadPhotoFile(new File([blob], "live.jpg", { type: "image/jpeg" }));
-      },
-      "image/jpeg",
-      0.92,
-    );
-  }
-
-  /* ---------- 8. Switching between Photo and Live scan ---------- */
-
-  function setMode(mode) {
-    const live = mode === "live";
-    $("tab-photo").setAttribute("aria-selected", !live);
-    $("tab-live").setAttribute("aria-selected", live);
-    $("photo-mode").hidden = live;
-    $("live-mode").hidden = !live;
-    closeEditor();
-    setDrawingMode(false);
-
-    if (live) {
-      $("item-list").hidden = true;
-      $("results-label").textContent = "Live count";
-      showTotals(tallyUp([]), true);
-    } else {
-      if (liveRunning || liveStream) stopLive(false);
-      $("item-list").hidden = false;
-      $("results-label").textContent = "In this photo";
-      renderPhoto();
-      if (!photo) {
-        $("summary").textContent = "No photo yet";
-        $("summary-detail").textContent = "Counts appear here after you take a photo.";
-      }
-    }
-  }
-
-  /* ---------- 9. Connecting buttons, sliders and inputs ---------- */
-
-  // tabs
-  $("tab-photo").addEventListener("click", () => setMode("photo"));
-  $("tab-live").addEventListener("click", () => setMode("live"));
+  /* ---------- 7. Connecting buttons, sliders and inputs ---------- */
 
   // getting a photo: camera / file / drag-and-drop / paste
   for (const id of ["input-take-photo", "input-choose-photo"]) {
@@ -1067,19 +627,6 @@
   });
   setUpBoxDrawing();
 
-  // live scan
-  $("btn-live-start").addEventListener("click", () =>
-    liveRunning ? stopLive(false) : startLive(),
-  );
-  $("btn-live-flip").addEventListener("click", () => {
-    liveFacing = liveFacing === "user" ? "environment" : "user";
-    startLive();
-  });
-  $("btn-live-freeze").addEventListener("click", freezeLiveFrame);
-  new ResizeObserver(() => {
-    if (liveRunning) drawLiveBoxes();
-  }).observe(liveCanvas);
-
   // sliders: sensitivity and smallest item re-scan the photo; threshold just re-labels
   let rescanTimer;
   function connectSlider(id, apply, format, rescan) {
@@ -1114,23 +661,9 @@
     false,
   );
 
-  $("btn-why").addEventListener("click", explainSelected);
-
-  $("setting-heatmap").addEventListener("change", async (event) => {
-    heatmapOn = event.target.checked;
-    if (heatmapOn && photo && model && !photoMap && items.length) {
-      await buildPhotoMap();
-      $("photo-busy").hidden = true;
-    }
-    applyHeatmapVotes();
-    updateHeatOverlay();
-    renderPhoto();
-  });
-
   $("setting-show-mask").addEventListener("change", (event) => {
     showMask = event.target.checked;
     updatePhotoMask();
-    if (liveRunning) drawLiveBoxes();
   });
 
   // webcam snapshot – laptops only (phones use "Take photo")

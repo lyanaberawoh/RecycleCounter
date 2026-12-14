@@ -23,13 +23,8 @@
 
     <main class="band">
       <div class="wrap main">
-        <!-- ============ LEFT: PHOTO / LIVE SCAN ============ -->
+        <!-- ============ LEFT: PHOTO ============ -->
         <section>
-          <div class="tabs" role="tablist">
-            <button id="tab-photo" role="tab" type="button" aria-selected="true">Photo</button>
-            <button id="tab-live" role="tab" type="button" aria-selected="false">Live scan</button>
-          </div>
-
           <!-- Photo mode -->
           <div id="photo-mode">
             <div class="actions">
@@ -83,8 +78,6 @@
               </div>
               <img id="photo-img" alt="Your photo with each found item boxed" hidden />
               <!-- "Show what the app sees": tints everything counted as not-table -->
-              <!-- Material heatmap: the model's opinion of every part of the photo -->
-              <canvas id="heat-overlay" hidden></canvas>
               <canvas id="mask-overlay" hidden></canvas>
               <div id="photo-overlay" hidden>
                 <div id="draw-preview" hidden></div>
@@ -101,34 +94,6 @@
             <p class="tip" id="photo-tip" hidden>
               Tap a box to fix its label or remove it. To add an item that was missed, press "Add a
               missed item" and drag a box around it.
-            </p>
-          </div>
-
-          <!-- Live scan mode -->
-          <div id="live-mode" hidden>
-            <div class="actions">
-              <button id="btn-live-start" class="primary" type="button">Start live scan</button>
-              <button id="btn-live-flip" type="button" hidden>Switch camera</button>
-              <button id="btn-live-freeze" type="button" disabled>Freeze &amp; fix</button>
-            </div>
-
-            <div id="live-stage">
-              <video id="live-video" playsinline muted autoplay hidden></video>
-              <canvas id="live-canvas"></canvas>
-              <div id="live-hint">
-                <div>
-                  <b>Point the camera down at the items</b>
-                  Hold the phone steady above a plain surface with the items spread apart. Counts
-                  update several times a second.
-                </div>
-              </div>
-              <!-- one chip per class, filled in by app.js -->
-              <div id="live-totals" hidden></div>
-            </div>
-            <p class="tip">
-              Keep the whole group in view and the edges of the picture clear, since the edges tell
-              the app what the background looks like. "Freeze &amp; fix" turns the current view into
-              a photo you can correct.
             </p>
           </div>
         </section>
@@ -178,19 +143,6 @@
               <input id="setting-threshold" type="range" min="50" max="95" step="5" value="70" />
             </div>
             <div class="setting">
-              <label class="check" for="setting-heatmap">
-                <input id="setting-heatmap" type="checkbox" />
-                <span>Material heatmap</span>
-              </label>
-              <p>
-                Runs the model on overlapping squares across the whole photo and colours each area
-                by the material it sees there, in the class colours; stronger colour means more
-                sure. Each item's label then also uses the heatmap inside its box. Takes a few
-                seconds per photo. If the empty table is coloured, the model has learned the
-                background.
-              </p>
-            </div>
-            <div class="setting">
               <label class="check" for="setting-show-mask">
                 <input id="setting-show-mask" type="checkbox" />
                 <span>Show what the app sees</span>
@@ -214,14 +166,8 @@
         <span id="editor-title">Item</span>
         <span id="editor-scores"></span>
       </div>
-      <!-- "Why?": which parts of this item the model relied on -->
-      <div id="why-panel" hidden>
-        <canvas id="why-canvas" width="224" height="224"></canvas>
-        <p id="why-caption"></p>
-      </div>
       <div class="editor-buttons" id="editor-buttons">
-        <!-- one button per class, added in front of these by app.js -->
-        <button class="why" id="btn-why" type="button">Why?</button>
+        <!-- one button per class, added in front of these two by app.js -->
         <button class="remove" id="btn-remove" type="button">Remove</button>
         <button class="done" id="btn-done" type="button">Done</button>
       </div>
@@ -243,7 +189,6 @@
     <script src="lib/teachablemachine-image.min.js"></script>
     <!-- App code -->
     <script src="js/detector.js"></script>
-    <script src="js/heatmap.js"></script>
     <script src="js/app.js"></script>
   </body>
 </html>
