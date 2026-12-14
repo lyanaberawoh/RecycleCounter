@@ -565,11 +565,14 @@ const Detector = (() => {
         const bh = y1 - y0 + 1;
 
         // Step 7 – keep parts that look like items
+        const touchesEdge = x0 === 0 || y0 === 0 || x1 === width - 1 || y1 === height - 1;
         if (area < minArea) continue; // too small
-        if (bw * bh > 0.85 * total) continue; // almost the whole picture
-        if (bw > 0.9 * width || bh > 0.9 * height) continue; // a streak across the frame
+        if (area > 0.85 * total) continue; // covers nearly the whole picture: the table, not an item
+        if ((bw > 0.9 * width && bh < 0.2 * height) || (bh > 0.9 * height && bw < 0.2 * width))
+          continue; // a thin streak across the frame
         if (Math.max(bw / bh, bh / bw) > 7) continue; // far too long and thin
         if (area < 0.35 * bw * bh && (bw > 0.6 * width || bh > 0.6 * height)) continue; // big but hollow
+        if (touchesEdge && area < 0.03 * total) continue; // a small bit at the edge: a dark corner or shadow
 
         const padX = bw * 0.05;
         const padY = bh * 0.05;

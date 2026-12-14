@@ -47,6 +47,7 @@
    */
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
+  const APP_VERSION = "v6 · tested on real photos"; // shown in the status pill, to check which code a phone loaded
   const CROP_SIZE = 224; // Teachable Machine image models expect 224 × 224 pixels
 
   const settings = {
@@ -109,7 +110,7 @@
       labels = model.getClassLabels();
       classes = buildClasses(labels);
       buildClassControls();
-      setStatus(`Model ready · ${classes.map((c) => c.name).join(" / ")}`, "ok");
+      setStatus(`Model ready · ${classes.map((c) => c.name).join(" / ")} · ${APP_VERSION}`, "ok");
       if (photo) scanPhoto();
     } catch (error) {
       console.error(error);
