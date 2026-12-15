@@ -47,7 +47,7 @@
    */
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
-  const APP_VERSION = "v7 · breakdown and export"; // shown in the status pill, to check which code a phone loaded
+  const APP_VERSION = "v8 · learns from corrections"; // shown in the status pill, to check which code a phone loaded
   const CROP_SIZE = 224; // Teachable Machine image models expect 224 × 224 pixels
 
   const settings = {
@@ -57,6 +57,10 @@
   };
 
   let model = null; // the Teachable Machine model
+  let featureModel = null; // its first part: picture → 1,280 feature numbers (see learning.js)
+  let learningOn = true; // use saved examples when labelling
+  let examplesKept = true; // false if this browser can't keep examples after the page closes
+  const NOT_ITEM = "__not_item"; // the label saved for boxes the user removed
   let labels = []; // its class names exactly as trained, e.g. ["Plastic", "Can", "Paper"]
   let classes = []; // one entry per class: { label, key, name, one, many, colour, ink, text }
 
@@ -106,11 +110,15 @@
 
   async function init() {
     try {
-      model = await loadModel();
+      const [loaded, kept] = await Promise.all([loadModel(), Learning.load()]);
+      model = loaded;
+      examplesKept = kept;
+      featureModel = model.model && model.model.layers ? model.model.layers[0] : null;
       labels = model.getClassLabels();
       classes = buildClasses(labels);
       buildClassControls();
       setStatus(`Model ready · ${classes.map((c) => c.name).join(" / ")} · ${APP_VERSION}`, "ok");
+      updateLearningPanel();
       if (photo) scanPhoto();
     } catch (error) {
       console.error(error);
@@ -213,6 +221,9 @@
    */
   function decide(item) {
     if (item.override) return { cls: classes.find((c) => c.key === item.override), score: null };
+    if (item.learned && item.learned.key === NOT_ITEM && item.learned.weight >= 0.5) {
+      return { cls: null, background: true, learnedNotItem: true, score: null };
+    }
     let best = 0;
     for (let k = 1; k < item.scores.length; k++) if (item.scores[k] > item.scores[best]) best = k;
     const score = item.scores[best];
@@ -330,6 +341,7 @@
   function showBreakdown(counts, unsure, total) {
     $("breakdown").hidden = !total;
     $("export").hidden = !total;
+    $("feedback").hidden = !items.length;
     $("export-note").textContent = "";
     if (!total) return;
 
@@ -452,6 +464,154 @@
     if (!canvas.hidden) paintMask(photoMask, canvas);
   }
 
+  /* ---------- Learning from corrections (see learning.js) ---------- */
+
+  /**
+   * Combine the model's scores with the most similar saved example.
+   * The more similar it is, the more its label counts (none below 80% match, fully from 90%).
+   */
+  function applyLearning(item) {
+    item.learned = null;
+    item.scores = item.modelScores;
+    if (!learningOn || !item.features) return;
+    const keys = new Set([...materials().map((c) => c.key), NOT_ITEM]);
+    const match = Learning.nearest(item.features, keys);
+    if (!match) return;
+    const weight = Learning.trust(match.similarity);
+    if (weight <= 0) return;
+    item.learned = { key: match.example.key, weight, similarity: match.similarity };
+    if (match.example.key === NOT_ITEM) return; // decide() handles "not an item"
+    const k = classes.findIndex((c) => c.key === match.example.key);
+    item.scores = item.modelScores.map((s, i) => (1 - weight) * s + weight * (i === k ? 1 : 0));
+  }
+
+  /** After the examples change, look at every item again and redraw. */
+  function relearnAll() {
+    for (const item of items) if (item.modelScores) applyLearning(item);
+    renderPhoto();
+    updateLearningPanel();
+  }
+
+  /** Save an item as an example with this label (replacing any example saved for it before). */
+  async function saveExample(item, key) {
+    if (!item.features || !item.crop) return false;
+    if (item.exampleId) await Learning.remove(item.exampleId);
+    const cls = classes.find((c) => c.key === key);
+    const example = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      key,
+      folder: key === NOT_ITEM ? "Background" : cls.label, // folder name = the class name in Teachable Machine
+      embedding: item.features,
+      image: item.crop.toDataURL("image/jpeg", 0.85),
+      created: new Date().toISOString(),
+    };
+    try {
+      await Learning.add(example);
+    } catch (error) {
+      console.error(error);
+      $("feedback-note").textContent = "This browser couldn't save the example.";
+      return false;
+    }
+    item.exampleId = example.id;
+    return true;
+  }
+
+  /** "Yes, these are right": save every labelled item that isn't saved yet. */
+  async function confirmItems() {
+    let saved = 0;
+    let skipped = 0;
+    for (const item of items) {
+      const decision = decide(item);
+      if (item.exampleId || decision.background) continue;
+      if (!decision.cls) {
+        skipped++;
+        continue;
+      }
+      if (await saveExample(item, decision.cls.key)) saved++;
+    }
+    const known = Learning.count();
+    let note = saved
+      ? `Saved ${plural(saved, "example", "examples")}. This phone now knows ${known}.`
+      : "Nothing new to save.";
+    if (skipped)
+      note += ` ${plural(skipped, "item was", "items were")} not sure: tap to label ${skipped === 1 ? "it" : "them"} first.`;
+    $("feedback-note").textContent = note;
+    $("btn-confirm").disabled = true;
+    $("btn-confirm").textContent = "Saved";
+    relearnAll();
+  }
+
+  function resetFeedback() {
+    $("btn-confirm").disabled = false;
+    $("btn-confirm").textContent = "Yes, these are right";
+    $("feedback-note").textContent = "";
+  }
+
+  /** The "What this phone has learned" panel: totals per class. */
+  function updateLearningPanel() {
+    const all = Learning.all();
+    $("learned-total").textContent = plural(all.length, "example", "examples");
+    const list = $("learned-counts");
+    list.replaceChildren();
+    const groups = [
+      ...materials().map((c) => ({ key: c.key, name: c.name, style: c })),
+      {
+        key: NOT_ITEM,
+        name: "Not an item",
+        style: BACKGROUND,
+      },
+    ];
+    for (const group of groups) {
+      const n = all.filter((e) => e.key === group.key).length;
+      const row = document.createElement("li");
+      const swatch = document.createElement("i");
+      paint(swatch, group.style);
+      const text = document.createElement("span");
+      text.textContent = `${group.name} ${n}`;
+      row.append(swatch, text);
+      list.append(row);
+    }
+    $("btn-export-examples").disabled = !all.length;
+    $("btn-clear-examples").disabled = !all.length;
+    if (!examplesKept) {
+      $("learning-note").textContent =
+        "This browser can't keep examples after the page closes (private mode?). Export them before you leave.";
+    }
+  }
+
+  function exportExamples() {
+    const blob = Learning.exportZip();
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `recycling-examples-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.zip`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  // "Clear all" asks twice: the first tap arms it for 4 seconds
+  let clearArmed = null;
+  async function clearExamples() {
+    const button = $("btn-clear-examples");
+    if (!clearArmed) {
+      button.textContent = "Tap again to delete all";
+      clearArmed = setTimeout(() => {
+        clearArmed = null;
+        button.textContent = "Clear all";
+      }, 4000);
+      return;
+    }
+    clearTimeout(clearArmed);
+    clearArmed = null;
+    button.textContent = "Clear all";
+    await Learning.clear();
+    for (const item of items) item.exampleId = null;
+    relearnAll();
+  }
+
   /* ---------- 5. Photo: load, find, draw ---------- */
 
   function loadPhotoFile(file) {
@@ -494,6 +654,7 @@
     photoMask = result.mask;
     updatePhotoMask();
     items = result.boxes.map((box) => ({ box }));
+    resetFeedback();
 
     busy.textContent = `Checking ${plural(items.length, "item", "items")}…`;
     for (const item of items) await classifyPhotoItem(item);
@@ -510,7 +671,10 @@
       background,
       PHOTO_VIEWS,
     );
-    item.scores = scores;
+    item.modelScores = scores;
+    item.crop = crop;
+    item.features = featureModel ? Learning.features(featureModel, crop) : null;
+    applyLearning(item);
 
     // small picture for the list
     const thumb = document.createElement("canvas");
@@ -569,13 +733,20 @@
       nameEl.textContent = `${index + 1}. ${name}`;
       const source = document.createElement("div");
       source.className = "source";
+      const learnedNote =
+        item.learned && item.learned.weight > 0
+          ? `Learned from your examples (${Math.round(item.learned.similarity * 100)}% match)`
+          : "";
       source.textContent = item.override
         ? "Set by you"
-        : decision.cls
-          ? "Model"
-          : decision.background
-            ? "Looks like table: remove it if the spot is empty"
-            : `Leaning ${decision.guess.name.toLowerCase()}`;
+        : decision.learnedNotItem
+          ? `${learnedNote}: not an item`
+          : decision.cls
+            ? learnedNote || "Model"
+            : decision.background
+              ? "Looks like table: remove it if the spot is empty"
+              : `Leaning ${decision.guess.name.toLowerCase()}`;
+      if (item.exampleId) source.textContent += " · saved as example";
       middle.append(nameEl, source);
       const score = document.createElement("div");
       score.className = "score";
@@ -608,16 +779,22 @@
     renderPhoto();
   }
 
-  function relabelSelected(key) {
+  async function relabelSelected(key) {
     if (selected < 0) return;
-    items[selected].override = key;
+    const item = items[selected];
+    item.override = key;
     closeEditor();
+    await saveExample(item, key); // a correction is the most useful example of all
+    relearnAll();
   }
 
-  function removeSelected() {
+  async function removeSelected() {
     if (selected < 0) return;
-    items.splice(selected, 1);
+    const [item] = items.splice(selected, 1);
     closeEditor();
+    // a removed box teaches the app what is NOT an item (a shadow, a mark on the table)
+    if (!item.drawnByHand) await saveExample(item, NOT_ITEM);
+    relearnAll();
   }
 
   function setDrawingMode(on) {
@@ -674,7 +851,7 @@
         h: Math.abs(p.y - s.y),
       };
       if (box.w < 0.02 || box.h < 0.02) return; // too small: probably a tap
-      const item = { box };
+      const item = { box, drawnByHand: true };
       await classifyPhotoItem(item);
       items.push(item);
       setDrawingMode(false);
@@ -718,6 +895,13 @@
   // photo tools and the fix-an-item bar
   $("btn-rescan").addEventListener("click", scanPhoto);
   $("btn-copy").addEventListener("click", copySummary);
+  $("btn-confirm").addEventListener("click", confirmItems);
+  $("btn-export-examples").addEventListener("click", exportExamples);
+  $("btn-clear-examples").addEventListener("click", clearExamples);
+  $("setting-use-learning").addEventListener("change", (event) => {
+    learningOn = event.target.checked;
+    relearnAll();
+  });
   $("btn-csv").addEventListener("click", downloadCsv);
   $("btn-add-item").addEventListener("click", () => {
     closeEditor();

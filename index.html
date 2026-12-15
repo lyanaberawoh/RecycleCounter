@@ -113,6 +113,19 @@
             <ul class="share-key" id="share-key"></ul>
           </div>
 
+          <!-- Ask the user to check the result: confirmed and corrected items become examples -->
+          <div id="feedback" hidden>
+            <p>
+              <b>Are these right?</b>
+              <span id="feedback-hint">
+                Tap any wrong item to fix it, and remove boxes that aren't items. Then confirm, and
+                the app learns from them.
+              </span>
+            </p>
+            <button id="btn-confirm" class="primary" type="button">Yes, these are right</button>
+            <span id="feedback-note" role="status"></span>
+          </div>
+
           <div class="export" id="export" hidden>
             <button id="btn-copy" type="button">Copy summary</button>
             <button id="btn-csv" type="button">Download CSV</button>
@@ -120,6 +133,30 @@
           </div>
 
           <ul id="item-list"></ul>
+
+          <!-- What this phone has learned from corrections, and exporting it for Teachable Machine -->
+          <details id="learning-panel">
+            <summary>What this phone has learned (<span id="learned-total">0</span>)</summary>
+            <ul id="learned-counts"></ul>
+            <div class="setting">
+              <label class="check" for="setting-use-learning">
+                <input id="setting-use-learning" type="checkbox" checked />
+                <span>Use what it has learned</span>
+              </label>
+              <p>
+                When a new item looks almost the same as one you confirmed or corrected, the app
+                follows your label. Untick to see the model's own answers.
+              </p>
+            </div>
+            <div class="learn-buttons">
+              <button id="btn-export-examples" type="button">Export for Teachable Machine</button>
+              <button id="btn-clear-examples" type="button">Clear all</button>
+            </div>
+            <p class="tip" id="learning-note">
+              Examples stay on this phone. Export them and add each folder to the matching class in
+              your Teachable Machine project, then retrain, to improve the model for everyone.
+            </p>
+          </details>
 
           <details>
             <summary>Detection settings</summary>
@@ -201,6 +238,7 @@
     <script src="lib/teachablemachine-image.min.js"></script>
     <!-- App code -->
     <script src="js/detector.js"></script>
+    <script src="js/learning.js"></script>
     <script src="js/app.js"></script>
   </body>
 </html>
