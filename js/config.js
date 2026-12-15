@@ -24,7 +24,7 @@
 window.APP_CONFIG = {
   aiServerUrl: "https://recyclecounter.lyanaberawoh21.workers.dev",
   geminiApiKey: "",
-  aiModel: "gemini-flash-latest",
+  aiModel: "gemini-2.5-flash",
 
   // what the AI sorts items into (anything else is shown as "Other" and not counted)
   classes: ["Plastic", "Can", "Paper"],
