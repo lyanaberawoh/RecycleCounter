@@ -100,19 +100,22 @@ const AiDetector = (() => {
     };
   }
 
-  /** A plain-English message for a failed request. */
+  /** A plain-English message for a failed request, with Google's or the worker's own reason. */
   function explain(status, message) {
-    const text = message || "";
+    const text = (message || "").slice(0, 160);
+    const reason = text ? ` (${text})` : "";
+    if (/GEMINI_API_KEY/.test(text) || /^Not allowed/.test(text)) return text; // from your worker
     if (status === 400 && /api key/i.test(text)) return "the API key is not valid";
-    if (status === 403) return "the API key is not allowed to use Gemini (check the key)";
-    if (status === 404) return "the model name was not found (check it in AI settings)";
-    if (status === 429) return "too many requests or the free limit is used up; wait a minute";
-    if (status >= 500) return "Gemini is busy or down; try again";
-    return text ? text.slice(0, 160) : `error ${status}`;
+    if (status === 403) return `the API key is not allowed to use Gemini${reason}`;
+    if (status === 404) return `the model name was not found${reason}`;
+    if (status === 429)
+      return `too many requests or the free limit is used up; wait a minute${reason}`;
+    if (status >= 500) return `Gemini is busy or down${reason}`;
+    return text || `error ${status}`;
   }
 
-  /** Send the request, straight to Google with a key, or through your own server. */
-  async function send(request, { apiKey, model, serverUrl }) {
+  /** Send the request once, straight to Google with a key, or through your own server. */
+  async function sendOnce(request, { apiKey, model, serverUrl }) {
     let response;
     try {
       if (serverUrl) {
@@ -129,7 +132,9 @@ const AiDetector = (() => {
         });
       }
     } catch (error) {
-      throw new Error("no connection to the AI (are you online?)");
+      const problem = new Error("no connection to the AI (are you online?)");
+      problem.status = 0;
+      throw problem;
     }
     let data = null;
     try {
@@ -137,8 +142,32 @@ const AiDetector = (() => {
     } catch (error) {
       data = null;
     }
-    if (!response.ok) throw new Error(explain(response.status, data?.error?.message));
+    if (!response.ok) {
+      const problem = new Error(explain(response.status, data?.error?.message));
+      problem.status = response.status;
+      problem.fromWorker = /GEMINI_API_KEY|^Not allowed/.test(data?.error?.message || "");
+      throw problem;
+    }
     return data;
+  }
+
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /**
+   * Send the request. Gemini sometimes answers "overloaded" (error 500 or 503) for a
+   * moment, so those are tried again: after 2 seconds, then after 5 seconds.
+   */
+  async function send(request, connection) {
+    const delays = [2000, 5000];
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await sendOnce(request, connection);
+      } catch (problem) {
+        const busy = problem.status >= 500 && !problem.fromWorker;
+        if (!busy || attempt >= delays.length) throw problem;
+        await wait(delays[attempt]);
+      }
+    }
   }
 
   /** Read Gemini's reply: the JSON list of items. */
