@@ -1,14 +1,17 @@
 /* =========================================================
    app.js – Recycling counter
    ---------------------------------------------------------
+   The AI (Google Gemini, see ai-detector.js) finds and labels the items.
+   This file does everything around it.
+
    Sections:
      1. Settings and shared state
-     2. Loading the Teachable Machine model
-     3. Classifying one item (crop → model → label)
+     2. Starting up
+     3. Cutting out an item, deciding its label
      4. Classes, controls and counts
-     5. Photo: load a photo, find items, draw boxes
+     5. Photo: load a photo, ask the AI, draw boxes
      6. Fixing mistakes (relabel, remove, add)
-     7. Connecting buttons, sliders and inputs
+     7. Connecting buttons and inputs
    ========================================================= */
 
 (() => {
@@ -19,9 +22,9 @@
   const $ = (id) => document.getElementById(id);
 
   /**
-   * How each class looks and reads. The keys are the model's class names in
-   * lower case, so "Plastic" and "plastic" both match. A class the model has
-   * but this list does not still works: it gets its own name and a spare colour.
+   * How each class looks and reads. The keys are the class names in lower case,
+   * so "Plastic" and "plastic" both match. A class in config.js that this list
+   * does not have still works: it gets its own name and a spare colour.
    *   one / many: words used in the headline ("1 can", "3 cans")
    *   colour: boxes, totals, buttons · ink: text ON that colour · text: text IN that colour
    */
@@ -40,51 +43,37 @@
   const UNSURE = { name: "Not sure", colour: "#e0115f", ink: "#ffffff", text: "#e0115f" };
 
   /**
-   * A class with one of these names means "no item here" – train it in Teachable
-   * Machine with photos of the empty table. It is never counted, gets no total or
-   * button. Items it wins are shown as a
-   * grey dashed "Table?" box that you can remove or relabel.
+   * A class with one of these names in config.js means "no item here". It is never
+   * counted and gets no total or button.
    */
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
   const OTHER_ITEM = { name: "Other", colour: "#5b6478", ink: "#ffffff", text: "#5b6478" }; // AI: not recyclable here
-  const APP_VERSION = "v10 · AI built in"; // shown in the status pill, to check which code a phone loaded
-  const CROP_SIZE = 224; // Teachable Machine image models expect 224 × 224 pixels
+  const APP_VERSION = "v11 · AI only"; // shown in the status pill, to check which code a phone loaded
+  const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
-    sensitivity: 1, // >1 finds fainter items, <1 ignores more background
-    minSizePercent: 0.5, // ignore blobs smaller than this % of the picture
     threshold: 0.7, // below this confidence an item is "not sure"
   };
 
-  let model = null; // the Teachable Machine model
-  let featureModel = null; // its first part: picture → 1,280 feature numbers (see learning.js)
-  let learningOn = true; // use saved examples when labelling
-  let examplesKept = true; // false if this browser can't keep examples after the page closes
   const NOT_ITEM = "__not_item"; // the label saved for boxes the user removed
 
   // AI detector (see ai-detector.js). Saved in this browser only.
   const DEFAULT_AI_MODEL = "gemini-flash-latest";
   const ai = {
-    on: false,
+    on: true, // the AI is the only detector
     apiKey: "",
     model: DEFAULT_AI_MODEL,
     serverUrl: "",
   };
-  let lastScanBy = "phone"; // "ai" or "phone": who found the items in the current photo
-  let labels = []; // its class names exactly as trained, e.g. ["Plastic", "Can", "Paper"]
   let classes = []; // one entry per class: { label, key, name, one, many, colour, ink, text }
 
   // Photo mode
   let photo = null; // the <img> being analysed
-  let background = [200, 200, 200];
+  const FILL = [235, 235, 235]; // padding where an item's cut-out goes past the photo's edge
   let items = []; // [{ box, scores, thumb, override }]
   let selected = -1; // index of the item being fixed
   let drawingMode = false;
-
-  // "Show what the app sees"
-  let showMask = false;
-  let photoMask = null; // the detector's mask for the current photo
 
   function setStatus(text, kind = "") {
     $("status").className = kind;
@@ -93,55 +82,32 @@
 
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-  /* ---------- 2. Loading the Teachable Machine model ---------- */
+  /* ---------- 2. Starting up ---------- */
 
-  /**
-   * Two ways to load:
-   *  - Single-file version: the model is embedded in the page (window.EMBEDDED_MODEL)
-   *  - Folder version: the files are fetched from the model/ folder
-   */
-  async function loadModel() {
-    const embedded = window.EMBEDDED_MODEL;
-    if (!embedded) {
-      return tmImage.load("model/model.json", "model/metadata.json");
-    }
-    // turn the base64 text back into the bytes of weights.bin
-    const binary = atob(embedded.weightsBase64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-
-    return tmImage.loadFromFiles(
-      new File([JSON.stringify(embedded.modelJson)], "model.json", { type: "application/json" }),
-      new File([bytes], "weights.bin", { type: "application/octet-stream" }),
-      new File([JSON.stringify(embedded.metadataJson)], "metadata.json", {
-        type: "application/json",
-      }),
-    );
-  }
+  const DEFAULT_CLASSES = ["Plastic", "Can", "Paper"];
 
   async function init() {
-    try {
-      const [loaded, kept] = await Promise.all([loadModel(), Learning.load()]);
-      model = loaded;
-      examplesKept = kept;
-      featureModel = model.model && model.model.layers ? model.model.layers[0] : null;
-      labels = model.getClassLabels();
-      classes = buildClasses(labels);
-      buildClassControls();
-      setStatus(`Model ready · ${classes.map((c) => c.name).join(" / ")} · ${APP_VERSION}`, "ok");
-      updateLearningPanel();
-      loadAiSettings();
-      if (photo) scanPhoto();
-    } catch (error) {
-      console.error(error);
-      setStatus(`The model could not load: ${error.message}`, "err");
-    }
+    const config = window.APP_CONFIG || {};
+    const names =
+      Array.isArray(config.classes) && config.classes.length ? config.classes : DEFAULT_CLASSES;
+    classes = buildClasses(names);
+    buildClassControls();
+    await Learning.load(); // the checked examples that are shown to the AI
+    loadAiSettings();
+    showReady();
+    if (photo) scanPhoto();
   }
 
-  /* ---------- 3. Classifying one item ---------- */
+  function showReady() {
+    const names = classes.map((c) => c.name).join(" / ");
+    if (aiReady()) setStatus(`Ready · AI finds ${names} · ${APP_VERSION}`, "ok");
+    else setStatus(`Connect the AI to start (AI settings below) · ${APP_VERSION}`, "err");
+  }
+
+  /* ---------- 3. Cutting out an item, deciding its label ---------- */
 
   /**
-   * Cut a square around a box and resize it to 224 × 224 for the model.
+   * Cut a square around a box and resize it to 224 × 224 (for the list and the examples).
    * `margin` sets how much room is left round the item (1.12 = 12% bigger than the box);
    * `mirror` flips it left to right. Parts of the square outside the picture are
    * filled with the table colour.
@@ -185,60 +151,17 @@
     return canvas;
   }
 
-  /** Run the model on a crop. Returns scores in the same order as labels. */
-  async function scoreCrop(crop) {
-    const predictions = await model.predict(crop);
-    return labels.map((label) => predictions.find((p) => p.className === label).probability);
-  }
-
-  /**
-   * The views of each item that the model looks at. One crop can mislead the model:
-   * too much table, a cut-off cap, a reflection on one side. Averaging a normal, a
-   * close, a very close and a mirrored view gives steadier, more accurate scores.
-   */
-  const PHOTO_VIEWS = [
-    { margin: 1.12, mirror: false },
-    { margin: 1.0, mirror: false },
-    { margin: 0.92, mirror: false }, // tighter: less table, which models often mistake for paper
-    { margin: 1.12, mirror: true },
-  ];
-
-  /** Score an item from several views and average. Returns { scores, crop } (crop = first view). */
-  async function scoreItem(box, source, srcWidth, srcHeight, fillColour, views) {
-    const total = labels.map(() => 0);
-    let first = null;
-    for (const view of views) {
-      const crop = cropSquare(
-        box,
-        source,
-        srcWidth,
-        srcHeight,
-        fillColour,
-        view.margin,
-        view.mirror,
-      );
-      first = first || crop;
-      const scores = await scoreCrop(crop);
-      scores.forEach((s, k) => (total[k] += s / views.length));
-    }
-    return { scores: total, crop: first };
-  }
-
   /**
    * Decide the class of an item:
    *  - a class the user chose always wins
-   *  - otherwise the model's top class, if it is confident enough
+   *  - otherwise the AI's label, if it is confident enough
    *  - otherwise "not sure" (cls null), keeping the best guess
    * Returns { cls, score } or { cls: null, guess, score }.
    */
   function decide(item) {
     if (item.override) return { cls: classes.find((c) => c.key === item.override), score: null };
-    if (item.aiOther && !(item.learned && item.learned.weight >= 0.5)) {
-      return { cls: null, background: true, other: true, score: item.aiConfidence };
-    }
-    if (item.learned && item.learned.key === NOT_ITEM && item.learned.weight >= 0.5) {
-      return { cls: null, background: true, learnedNotItem: true, score: null };
-    }
+    if (item.aiOther) return { cls: null, background: true, other: true, score: item.aiConfidence };
+    if (item.drawnByHand) return { cls: null, guess: null, score: null }; // waiting for the user to pick
     let best = 0;
     for (let k = 1; k < item.scores.length; k++) if (item.scores[k] > item.scores[best]) best = k;
     const score = item.scores[best];
@@ -265,10 +188,10 @@
 
   /* ---------- 4. Classes, controls and counts ---------- */
 
-  /** Turn the model's class names into class objects, with names and colours. */
-  function buildClasses(modelLabels) {
+  /** Turn the class names into class objects, with names and colours. */
+  function buildClasses(names) {
     let spare = 0;
-    return modelLabels.map((label) => {
+    return names.map((label) => {
       const key = label.trim().toLowerCase();
       const isBackground = BACKGROUND_NAMES.includes(key);
       if (isBackground) return { label, key, isBackground, ...BACKGROUND, one: key, many: key };
@@ -348,7 +271,7 @@
       : "No items found";
     $("summary-detail").textContent = total
       ? `${plural(total, "item", "items")} found${unsure ? ` · ${unsure} not sure, tap to fix` : ""}.`
-      : "Try a plainer background, spread the items out, or raise the sensitivity. You can also add items by hand.";
+      : "Spread the items out on a plain surface and try again, or add items by hand.";
     showBreakdown(counts, unsure, total);
   }
 
@@ -399,13 +322,7 @@
         category: nameOf(decision),
         guess: decision.cls ? "" : decision.guess ? decision.guess.name : "",
         confidence: decision.score == null ? "" : decision.score.toFixed(2),
-        decidedBy: item.override
-          ? "you"
-          : item.learned && item.learned.weight > 0
-            ? "your examples"
-            : item.source === "ai"
-              ? "AI"
-              : "model",
+        decidedBy: item.override ? "you" : "AI",
       };
     });
   }
@@ -461,68 +378,17 @@
     $("export-note").textContent = "Downloaded";
   }
 
-  /* ---------- "Show what the app sees" ---------- */
-
-  /** Draw a detector mask onto a canvas: pink where the app saw "not table", clear elsewhere. */
-  function paintMask(mask, canvas) {
-    canvas.width = mask.width;
-    canvas.height = mask.height;
-    const ctx = canvas.getContext("2d");
-    const image = ctx.createImageData(mask.width, mask.height);
-    for (let i = 0; i < mask.data.length; i++) {
-      if (!mask.data[i]) continue;
-      image.data[i * 4] = 224;
-      image.data[i * 4 + 1] = 17;
-      image.data[i * 4 + 2] = 95;
-      image.data[i * 4 + 3] = 120;
-    }
-    ctx.putImageData(image, 0, 0);
-  }
-
-  function updatePhotoMask() {
-    const canvas = $("mask-overlay");
-    canvas.hidden = !(showMask && photoMask);
-    if (!canvas.hidden) paintMask(photoMask, canvas);
-  }
-
-  /* ---------- Learning from corrections (see learning.js) ---------- */
-
-  /**
-   * Combine the model's scores with the most similar saved example.
-   * The more similar it is, the more its label counts (none below 80% match, fully from 90%).
-   */
-  function applyLearning(item) {
-    item.learned = null;
-    item.scores = item.modelScores;
-    if (!learningOn || !item.features) return;
-    const keys = new Set([...materials().map((c) => c.key), NOT_ITEM]);
-    const match = Learning.nearest(item.features, keys);
-    if (!match) return;
-    const weight = Learning.trust(match.similarity);
-    if (weight <= 0) return;
-    item.learned = { key: match.example.key, weight, similarity: match.similarity };
-    if (match.example.key === NOT_ITEM) return; // decide() handles "not an item"
-    const k = classes.findIndex((c) => c.key === match.example.key);
-    item.scores = item.modelScores.map((s, i) => (1 - weight) * s + weight * (i === k ? 1 : 0));
-  }
-
-  /** After the examples change, look at every item again and redraw. */
-  function relearnAll() {
-    for (const item of items) if (item.modelScores) applyLearning(item);
-    renderPhoto();
-    updateLearningPanel();
-  }
+  /* ---------- Checked examples, shown to the AI (see learning.js) ---------- */
 
   /** Save an item as an example with this label (replacing any example saved for it before). */
   async function saveExample(item, key, corrected = false) {
-    if (!item.features || !item.crop) return false;
+    if (!item.crop) return false;
     if (item.exampleId) await Learning.remove(item.exampleId);
     const cls = classes.find((c) => c.key === key);
     const example = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       key,
-      folder: key === NOT_ITEM ? "Background" : cls.label, // folder name = the class name in Teachable Machine
-      embedding: item.features,
+      label: key === NOT_ITEM ? "not an item" : cls.label,
       image: item.crop.toDataURL("image/jpeg", 0.85),
       created: new Date().toISOString(),
       corrected, // true = the user changed the label (these are shown to the AI first)
@@ -553,14 +419,14 @@
     }
     const known = Learning.count();
     let note = saved
-      ? `Saved ${plural(saved, "example", "examples")}. This phone now knows ${known}.`
+      ? `Thanks! Saved ${plural(saved, "example", "examples")} for the AI (${known} in total).`
       : "Nothing new to save.";
     if (skipped)
       note += ` ${plural(skipped, "item was", "items were")} not sure: tap to label ${skipped === 1 ? "it" : "them"} first.`;
     $("feedback-note").textContent = note;
     $("btn-confirm").disabled = true;
     $("btn-confirm").textContent = "Saved";
-    relearnAll();
+    renderPhoto();
   }
 
   function resetFeedback() {
@@ -569,72 +435,7 @@
     $("feedback-note").textContent = "";
   }
 
-  /** The "What this phone has learned" panel: totals per class. */
-  function updateLearningPanel() {
-    const all = Learning.all();
-    $("learned-total").textContent = plural(all.length, "example", "examples");
-    const list = $("learned-counts");
-    list.replaceChildren();
-    const groups = [
-      ...materials().map((c) => ({ key: c.key, name: c.name, style: c })),
-      {
-        key: NOT_ITEM,
-        name: "Not an item",
-        style: BACKGROUND,
-      },
-    ];
-    for (const group of groups) {
-      const n = all.filter((e) => e.key === group.key).length;
-      const row = document.createElement("li");
-      const swatch = document.createElement("i");
-      paint(swatch, group.style);
-      const text = document.createElement("span");
-      text.textContent = `${group.name} ${n}`;
-      row.append(swatch, text);
-      list.append(row);
-    }
-    $("btn-export-examples").disabled = !all.length;
-    $("btn-clear-examples").disabled = !all.length;
-    if (!examplesKept) {
-      $("learning-note").textContent =
-        "This browser can't keep examples after the page closes (private mode?). Export them before you leave.";
-    }
-  }
-
-  function exportExamples() {
-    const blob = Learning.exportZip();
-    const now = new Date();
-    const pad = (n) => String(n).padStart(2, "0");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `recycling-examples-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.zip`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  }
-
-  // "Clear all" asks twice: the first tap arms it for 4 seconds
-  let clearArmed = null;
-  async function clearExamples() {
-    const button = $("btn-clear-examples");
-    if (!clearArmed) {
-      button.textContent = "Tap again to delete all";
-      clearArmed = setTimeout(() => {
-        clearArmed = null;
-        button.textContent = "Clear all";
-      }, 4000);
-      return;
-    }
-    clearTimeout(clearArmed);
-    clearArmed = null;
-    button.textContent = "Clear all";
-    await Learning.clear();
-    for (const item of items) item.exampleId = null;
-    relearnAll();
-  }
-
-  /* ---------- 5. Photo: load, find, draw ---------- */
+  /* ---------- 5. Photo: load, ask the AI, draw ---------- */
 
   function loadPhotoFile(file) {
     if (!file || !file.type.startsWith("image/")) return;
@@ -660,53 +461,38 @@
     if (!photo) return;
     closeEditor();
     setDrawingMode(false);
+    items = [];
+    resetFeedback();
+    renderPhoto();
+
+    if (!aiReady()) {
+      $("photo-busy").hidden = true;
+      showScanSource("the AI is not connected yet (see AI settings)");
+      $("ai-panel").open = true;
+      return;
+    }
 
     const busy = $("photo-busy");
     busy.hidden = false;
-    busy.textContent = model ? "Finding items…" : "Waiting for the model…";
-    if (!model) return; // init() calls scanPhoto again when the model is ready
-    await new Promise((resolve) => setTimeout(resolve, 30)); // let the message appear
-
-    // the phone's detector also measures the table colour, used to pad cut-outs
-    const result = Detector.findItems(photo, photo.naturalWidth, photo.naturalHeight, {
-      processSize: 360,
-      sensitivity: settings.sensitivity,
-      minSizePercent: settings.minSizePercent,
-    });
-    background = result.background;
-
-    let aiProblem = "";
-    if (aiReady()) {
-      busy.textContent = "Asking the AI…";
-      try {
-        const found = await AiDetector.findItems(
-          photo,
-          photo.naturalWidth,
-          photo.naturalHeight,
-          materials().map((c) => c.label),
-          examplesForAi(),
-          ai,
-        );
-        items = found.map((f) => aiItem(f));
-        lastScanBy = "ai";
-        photoMask = null;
-      } catch (error) {
-        console.error(error);
-        aiProblem = error.message;
-      }
+    busy.textContent = "Asking the AI…";
+    let problem = "";
+    try {
+      const found = await AiDetector.findItems(
+        photo,
+        photo.naturalWidth,
+        photo.naturalHeight,
+        materials().map((c) => c.label),
+        examplesForAi(),
+        ai,
+      );
+      items = found.map((f) => aiItem(f));
+    } catch (error) {
+      console.error(error);
+      problem = error.message;
     }
-    if (!aiReady() || aiProblem) {
-      items = result.boxes.map((box) => ({ box }));
-      lastScanBy = "phone";
-      photoMask = result.mask;
-    }
-    updatePhotoMask();
-    resetFeedback();
-    showScanSource(aiProblem);
-
-    busy.textContent = `Checking ${plural(items.length, "item", "items")}…`;
-    for (const item of items) await classifyPhotoItem(item);
+    for (const item of items) cutOut(item);
     busy.hidden = true;
+    showScanSource(problem);
     renderPhoto();
   }
 
@@ -714,15 +500,14 @@
 
   const aiReady = () => ai.on && Boolean(ai.serverUrl || ai.apiKey) && Boolean(ai.model);
 
-  /** Turn one AI answer into an item, with scores in the model's class order. */
+  /** Turn one AI answer into an item, with a score for each class. */
   function aiItem(found) {
     const k = classes.findIndex((c) => c.label === found.label);
     const rest = classes.length > 1 ? (1 - found.confidence) / (classes.length - 1) : 0;
     const scores = classes.map((c, i) => (i === k ? found.confidence : k < 0 ? 0 : rest));
     return {
       box: found.box,
-      source: "ai",
-      aiScores: scores,
+      scores,
       aiOther: k < 0,
       aiConfidence: found.confidence,
       aiDescription: found.description,
@@ -734,7 +519,6 @@
    * then the newest, and at most one "not an item" in three.
    */
   function examplesForAi() {
-    if (!learningOn) return [];
     const all = Learning.all().sort(
       (a, b) => (b.corrected ? 1 : 0) - (a.corrected ? 1 : 0) || b.created.localeCompare(a.created),
     );
@@ -757,18 +541,15 @@
     return chosen;
   }
 
-  /** Say who found the items, and why the AI wasn't used if it failed. */
+  /** Say what the AI did, or why it couldn't check the photo. */
   function showScanSource(problem) {
     const note = $("scan-source");
     if (problem) {
-      note.textContent = `AI not used: ${problem}. Items found by the phone's own detector instead.`;
+      note.textContent = `The AI couldn't check this photo: ${problem}. Press Scan again to retry.`;
       note.className = "warn";
-    } else if (lastScanBy === "ai") {
-      const n = examplesForAi().length;
-      note.textContent = `Found by AI (${ai.model})${n ? `, using ${n} of your checked examples` : ""}.`;
-      note.className = "";
     } else {
-      note.textContent = "Found by the phone's own detector (no internet needed).";
+      const n = examplesForAi().length;
+      note.textContent = `Checked by AI (${ai.model})${n ? `, using ${n} of your checked examples` : ""}.`;
       note.className = "";
     }
   }
@@ -782,7 +563,6 @@
     );
     const showPanel = new URLSearchParams(location.search).has("settings");
     if (builtIn && !showPanel) {
-      ai.on = true;
       ai.serverUrl = (config.aiServerUrl || "").trim();
       ai.apiKey = ai.serverUrl ? "" : (config.geminiApiKey || "").trim();
       ai.model = (config.aiModel || "").trim() || DEFAULT_AI_MODEL;
@@ -792,7 +572,6 @@
     }
     if (builtIn) {
       // start from the built-in connection; what is saved on this device can override it
-      ai.on = true;
       ai.serverUrl = (config.aiServerUrl || "").trim();
       ai.apiKey = (config.geminiApiKey || "").trim();
       ai.model = (config.aiModel || "").trim() || DEFAULT_AI_MODEL;
@@ -803,8 +582,8 @@
     } catch (error) {
       // storage not available: settings last until the page closes
     }
+    ai.on = true;
     if (!ai.model) ai.model = DEFAULT_AI_MODEL;
-    $("setting-use-ai").checked = ai.on;
     $("setting-ai-key").value = ai.apiKey;
     $("setting-ai-model").value = ai.model;
     $("setting-ai-server").value = ai.serverUrl;
@@ -812,7 +591,6 @@
   }
 
   function saveAiSettings() {
-    ai.on = $("setting-use-ai").checked;
     ai.apiKey = $("setting-ai-key").value.trim();
     ai.model = $("setting-ai-model").value.trim() || DEFAULT_AI_MODEL;
     ai.serverUrl = $("setting-ai-server").value.trim();
@@ -826,37 +604,16 @@
   }
 
   function updateAiState() {
-    const state = !ai.on ? "off" : aiReady() ? "on" : "needs a key";
-    $("ai-state").textContent = state;
-    $("ai-note").textContent =
-      ai.on && !aiReady()
-        ? "Add an API key or a server address, then Save."
-        : ai.on
-          ? `Using ${ai.serverUrl ? "your server" : "the key saved on this device"}.`
-          : "";
+    $("ai-state").textContent = aiReady() ? "connected" : "not connected";
+    $("ai-note").textContent = aiReady()
+      ? `Using ${ai.serverUrl ? "your server" : "the key saved on this device"}.`
+      : "Add an API key or a server address, then Save.";
+    if (classes.length) showReady();
   }
 
-  async function classifyPhotoItem(item) {
-    if (item.source === "ai") {
-      // the AI has labelled it; the cut-out is still needed for the list, examples and learning
-      item.modelScores = item.aiScores;
-      item.crop = cropSquare(item.box, photo, photo.naturalWidth, photo.naturalHeight, background);
-    } else {
-      const { scores, crop } = await scoreItem(
-        item.box,
-        photo,
-        photo.naturalWidth,
-        photo.naturalHeight,
-        background,
-        PHOTO_VIEWS,
-      );
-      item.modelScores = scores;
-      item.crop = crop;
-    }
-    item.features = featureModel ? Learning.features(featureModel, item.crop) : null;
-    applyLearning(item);
-
-    // small picture for the list
+  /** The item's cut-out: shown in the list, and saved as an example when checked. */
+  function cutOut(item) {
+    item.crop = cropSquare(item.box, photo, photo.naturalWidth, photo.naturalHeight, FILL);
     const thumb = document.createElement("canvas");
     thumb.width = thumb.height = 96;
     thumb.getContext("2d").drawImage(item.crop, 0, 0, 96, 96);
@@ -913,24 +670,15 @@
       nameEl.textContent = `${index + 1}. ${name}`;
       const source = document.createElement("div");
       source.className = "source";
-      const learnedNote =
-        item.learned && item.learned.weight > 0
-          ? `Learned from your examples (${Math.round(item.learned.similarity * 100)}% match)`
-          : "";
       source.textContent = item.override
         ? "Set by you"
-        : decision.learnedNotItem
-          ? `${learnedNote}: not an item`
+        : item.drawnByHand
+          ? "Added by you: tap to choose what it is"
           : decision.other
             ? `AI: ${item.aiDescription || "not plastic, can or paper"} (not counted)`
             : decision.cls
-              ? learnedNote ||
-                (item.source === "ai"
-                  ? `AI${item.aiDescription ? `: ${item.aiDescription}` : ""}`
-                  : "Model")
-              : decision.background
-                ? "Looks like table: remove it if the spot is empty"
-                : `Leaning ${decision.guess.name.toLowerCase()}`;
+              ? `AI${item.aiDescription ? `: ${item.aiDescription}` : ""}`
+              : `AI not sure${decision.guess ? `, leaning ${decision.guess.name.toLowerCase()}` : ""}`;
       if (item.exampleId) source.textContent += " · saved as example";
       middle.append(nameEl, source);
       const score = document.createElement("div");
@@ -950,9 +698,11 @@
     selected = index;
     const item = items[index];
     $("editor-title").textContent = `Item ${index + 1}`;
-    $("editor-scores").textContent = classes
-      .map((c, k) => `${c.name} ${Math.round(item.scores[k] * 100)}%`)
-      .join(" · ");
+    $("editor-scores").textContent = item.drawnByHand
+      ? "What is it?"
+      : item.aiDescription
+        ? `AI saw: ${item.aiDescription}`
+        : "";
     $("editor").hidden = false;
     renderPhoto();
     $("editor-buttons").querySelector("button").focus({ preventScroll: true });
@@ -969,8 +719,8 @@
     const item = items[selected];
     item.override = key;
     closeEditor();
-    await saveExample(item, key, true); // a correction is the most useful example of all
-    relearnAll();
+    await saveExample(item, key, true); // a correction is the most useful example for the AI
+    renderPhoto();
   }
 
   async function removeSelected() {
@@ -979,7 +729,7 @@
     closeEditor();
     // a removed box teaches the app what is NOT an item (a shadow, a mark on the table)
     if (!item.drawnByHand) await saveExample(item, NOT_ITEM);
-    relearnAll();
+    renderPhoto();
   }
 
   function setDrawingMode(on) {
@@ -1036,11 +786,11 @@
         h: Math.abs(p.y - s.y),
       };
       if (box.w < 0.02 || box.h < 0.02) return; // too small: probably a tap
-      const item = { box, drawnByHand: true };
-      await classifyPhotoItem(item);
+      const item = { box, drawnByHand: true, scores: classes.map(() => 0) };
+      cutOut(item);
       items.push(item);
       setDrawingMode(false);
-      renderPhoto();
+      openEditor(items.length - 1); // ask what it is
     });
 
     overlay.addEventListener("pointercancel", () => {
@@ -1049,7 +799,7 @@
     });
   }
 
-  /* ---------- 7. Connecting buttons, sliders and inputs ---------- */
+  /* ---------- 7. Connecting buttons and inputs ---------- */
 
   // getting a photo: camera / file / drag-and-drop / paste
   for (const id of ["input-take-photo", "input-choose-photo"]) {
@@ -1085,20 +835,10 @@
     saveAiSettings();
     if (photo) scanPhoto();
   });
-  $("setting-use-ai").addEventListener("change", () => {
-    saveAiSettings();
-    if (photo) scanPhoto();
-  });
   $("btn-ai-forget").addEventListener("click", () => {
     $("setting-ai-key").value = "";
     saveAiSettings();
     $("ai-note").textContent = "Key removed from this device.";
-  });
-  $("btn-export-examples").addEventListener("click", exportExamples);
-  $("btn-clear-examples").addEventListener("click", clearExamples);
-  $("setting-use-learning").addEventListener("change", (event) => {
-    learningOn = event.target.checked;
-    relearnAll();
   });
   $("btn-csv").addEventListener("click", downloadCsv);
   $("btn-add-item").addEventListener("click", () => {
@@ -1115,43 +855,11 @@
   });
   setUpBoxDrawing();
 
-  // sliders: sensitivity and smallest item re-scan the photo; threshold just re-labels
-  let rescanTimer;
-  function connectSlider(id, apply, format, rescan) {
-    $(id).addEventListener("input", (event) => {
-      const value = Number(event.target.value);
-      apply(value);
-      $(`${id}-value`).textContent = format(value);
-      if (rescan) {
-        clearTimeout(rescanTimer);
-        rescanTimer = setTimeout(scanPhoto, 350); // wait until the slider stops moving
-      } else {
-        renderPhoto();
-      }
-    });
-  }
-  connectSlider(
-    "setting-sensitivity",
-    (v) => (settings.sensitivity = v / 100),
-    (v) => `${v}%`,
-    true,
-  );
-  connectSlider(
-    "setting-min-size",
-    (v) => (settings.minSizePercent = v),
-    (v) => `${v.toFixed(1)}%`,
-    true,
-  );
-  connectSlider(
-    "setting-threshold",
-    (v) => (settings.threshold = v / 100),
-    (v) => `${v}%`,
-    false,
-  );
-
-  $("setting-show-mask").addEventListener("change", (event) => {
-    showMask = event.target.checked;
-    updatePhotoMask();
+  // confidence needed: below it, an item is "not sure"
+  $("setting-threshold").addEventListener("input", (event) => {
+    settings.threshold = Number(event.target.value) / 100;
+    $("setting-threshold-value").textContent = `${event.target.value}%`;
+    renderPhoto();
   });
 
   // webcam snapshot – laptops only (phones use "Take photo")

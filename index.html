@@ -13,11 +13,10 @@
       <div class="wrap">
         <h1>Recycling counter</h1>
         <p>
-          Take a photo of several items and it counts the plastic, cans and paper. It finds each
-          item first, then your Teachable Machine model classifies each one. Everything runs on this
-          device.
+          Take a photo of several items and it counts the plastic, cans and paper. An AI (Google
+          Gemini) finds each item and says what it is made of. Needs internet.
         </p>
-        <div id="status" role="status"><i></i><span>Loading model…</span></div>
+        <div id="status" role="status"><i></i><span>Starting…</span></div>
       </div>
     </header>
 
@@ -78,7 +77,6 @@
               </div>
               <img id="photo-img" alt="Your photo with each found item boxed" hidden />
               <!-- "Show what the app sees": tints everything counted as not-table -->
-              <canvas id="mask-overlay" hidden></canvas>
               <div id="photo-overlay" hidden>
                 <div id="draw-preview" hidden></div>
               </div>
@@ -120,7 +118,7 @@
               <b>Are these right?</b>
               <span id="feedback-hint">
                 Tap any wrong item to fix it, and remove boxes that aren't items. Then confirm, and
-                the app learns from them.
+                the AI learns from them.
               </span>
             </p>
             <button id="btn-confirm" class="primary" type="button">Yes, these are right</button>
@@ -135,19 +133,9 @@
 
           <ul id="item-list"></ul>
 
-          <!-- Which detector: Gemini (AI, online) or the one built into the app (offline) -->
+          <!-- How the app reaches the AI. Hidden when js/config.js has a connection -->
           <details id="ai-panel">
-            <summary>AI detector: <span id="ai-state">off</span></summary>
-            <div class="setting">
-              <label class="check" for="setting-use-ai">
-                <input id="setting-use-ai" type="checkbox" />
-                <span>Use AI (Google Gemini) to find and label items</span>
-              </label>
-              <p>
-                Needs internet. Each photo is sent to Google with up to 8 of your checked examples.
-                Without AI, the app uses its own detector and model on this phone.
-              </p>
-            </div>
+            <summary>AI settings: <span id="ai-state">not connected</span></summary>
             <div class="setting">
               <label for="setting-ai-key"><span>Gemini API key</span></label>
               <p>
@@ -188,76 +176,15 @@
             <p class="tip" id="ai-note" role="status"></p>
           </details>
 
-          <!-- What this phone has learned from corrections, and exporting it for Teachable Machine -->
-          <details id="learning-panel">
-            <summary>What this phone has learned (<span id="learned-total">0</span>)</summary>
-            <ul id="learned-counts"></ul>
-            <div class="setting">
-              <label class="check" for="setting-use-learning">
-                <input id="setting-use-learning" type="checkbox" checked />
-                <span>Use what it has learned</span>
-              </label>
-              <p>
-                When a new item looks almost the same as one you confirmed or corrected, the app
-                follows your label. Untick to see the model's own answers.
-              </p>
-            </div>
-            <div class="learn-buttons">
-              <button id="btn-export-examples" type="button">Export for Teachable Machine</button>
-              <button id="btn-clear-examples" type="button">Clear all</button>
-            </div>
-            <p class="tip" id="learning-note">
-              Examples stay on this phone. Export them and add each folder to the matching class in
-              your Teachable Machine project, then retrain, to improve the model for everyone.
-            </p>
-          </details>
-
           <details>
-            <summary>Detection settings</summary>
-            <div class="setting">
-              <label for="setting-sensitivity">
-                <span>Sensitivity</span><output id="setting-sensitivity-value">100%</output>
-              </label>
-              <p>
-                Raise it if faint or clear items are missed. Lower it if shadows or table marks get
-                boxed.
-              </p>
-              <input
-                id="setting-sensitivity"
-                type="range"
-                min="50"
-                max="200"
-                step="10"
-                value="100"
-              />
-            </div>
-            <div class="setting">
-              <label for="setting-min-size">
-                <span>Smallest item</span><output id="setting-min-size-value">0.5%</output>
-              </label>
-              <p>Anything smaller than this share of the photo is ignored.</p>
-              <input id="setting-min-size" type="range" min="0.1" max="5" step="0.1" value="0.5" />
-            </div>
+            <summary>Settings</summary>
             <div class="setting">
               <label for="setting-threshold">
                 <span>Say "not sure" below</span><output id="setting-threshold-value">70%</output>
               </label>
-              <p>Items the model is less confident about are counted as not sure.</p>
+              <p>Items the AI is less sure about are counted as "not sure" until you check them.</p>
               <input id="setting-threshold" type="range" min="50" max="95" step="5" value="70" />
             </div>
-            <div class="setting">
-              <label class="check" for="setting-show-mask">
-                <input id="setting-show-mask" type="checkbox" />
-                <span>Show what the app sees</span>
-              </label>
-              <p>
-                Tints everything the app counted as "not the table". Use it to see why an item was
-                missed, merged with another, or boxed with its shadow.
-              </p>
-            </div>
-            <p class="tip">
-              Changing sensitivity or smallest item scans the photo again and clears your fixes.
-            </p>
           </details>
         </section>
       </div>
@@ -287,11 +214,7 @@
       </div>
     </div>
 
-    <!-- Libraries: TensorFlow.js and Teachable Machine -->
-    <script src="lib/tf.min.js"></script>
-    <script src="lib/teachablemachine-image.min.js"></script>
     <!-- App code -->
-    <script src="js/detector.js"></script>
     <script src="js/learning.js"></script>
     <script src="js/ai-detector.js"></script>
     <script src="js/config.js"></script>
