@@ -48,7 +48,7 @@
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
   const OTHER_ITEM = { name: "Other", colour: "#5b6478", ink: "#ffffff", text: "#5b6478" }; // AI: not recyclable here
-  const APP_VERSION = "v9 · AI detector"; // shown in the status pill, to check which code a phone loaded
+  const APP_VERSION = "v10 · AI built in"; // shown in the status pill, to check which code a phone loaded
   const CROP_SIZE = 224; // Teachable Machine image models expect 224 × 224 pixels
 
   const settings = {
@@ -774,6 +774,29 @@
   }
 
   function loadAiSettings() {
+    // A connection written into config.js: the AI is simply on, with nothing for users to set.
+    // Adding ?settings to the address shows the panel again, to test other settings.
+    const config = window.APP_CONFIG || {};
+    const builtIn = Boolean(
+      (config.aiServerUrl || "").trim() || (config.geminiApiKey || "").trim(),
+    );
+    const showPanel = new URLSearchParams(location.search).has("settings");
+    if (builtIn && !showPanel) {
+      ai.on = true;
+      ai.serverUrl = (config.aiServerUrl || "").trim();
+      ai.apiKey = ai.serverUrl ? "" : (config.geminiApiKey || "").trim();
+      ai.model = (config.aiModel || "").trim() || DEFAULT_AI_MODEL;
+      $("ai-panel").hidden = true;
+      updateAiState();
+      return;
+    }
+    if (builtIn) {
+      // start from the built-in connection; what is saved on this device can override it
+      ai.on = true;
+      ai.serverUrl = (config.aiServerUrl || "").trim();
+      ai.apiKey = (config.geminiApiKey || "").trim();
+      ai.model = (config.aiModel || "").trim() || DEFAULT_AI_MODEL;
+    }
     try {
       const saved = JSON.parse(localStorage.getItem("recycling-ai") || "{}");
       Object.assign(ai, saved);
