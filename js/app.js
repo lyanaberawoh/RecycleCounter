@@ -47,7 +47,8 @@
    */
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
-  const APP_VERSION = "v8 · learns from corrections"; // shown in the status pill, to check which code a phone loaded
+  const OTHER_ITEM = { name: "Other", colour: "#5b6478", ink: "#ffffff", text: "#5b6478" }; // AI: not recyclable here
+  const APP_VERSION = "v9 · AI detector"; // shown in the status pill, to check which code a phone loaded
   const CROP_SIZE = 224; // Teachable Machine image models expect 224 × 224 pixels
 
   const settings = {
@@ -61,6 +62,16 @@
   let learningOn = true; // use saved examples when labelling
   let examplesKept = true; // false if this browser can't keep examples after the page closes
   const NOT_ITEM = "__not_item"; // the label saved for boxes the user removed
+
+  // AI detector (see ai-detector.js). Saved in this browser only.
+  const DEFAULT_AI_MODEL = "gemini-flash-latest";
+  const ai = {
+    on: false,
+    apiKey: "",
+    model: DEFAULT_AI_MODEL,
+    serverUrl: "",
+  };
+  let lastScanBy = "phone"; // "ai" or "phone": who found the items in the current photo
   let labels = []; // its class names exactly as trained, e.g. ["Plastic", "Can", "Paper"]
   let classes = []; // one entry per class: { label, key, name, one, many, colour, ink, text }
 
@@ -119,6 +130,7 @@
       buildClassControls();
       setStatus(`Model ready · ${classes.map((c) => c.name).join(" / ")} · ${APP_VERSION}`, "ok");
       updateLearningPanel();
+      loadAiSettings();
       if (photo) scanPhoto();
     } catch (error) {
       console.error(error);
@@ -221,6 +233,9 @@
    */
   function decide(item) {
     if (item.override) return { cls: classes.find((c) => c.key === item.override), score: null };
+    if (item.aiOther && !(item.learned && item.learned.weight >= 0.5)) {
+      return { cls: null, background: true, other: true, score: item.aiConfidence };
+    }
     if (item.learned && item.learned.key === NOT_ITEM && item.learned.weight >= 0.5) {
       return { cls: null, background: true, learnedNotItem: true, score: null };
     }
@@ -234,9 +249,9 @@
       : { cls: null, guess: classes[best], score };
   }
 
-  const styleOf = (decision) => decision.cls || (decision.background ? BACKGROUND : UNSURE);
-  const nameOf = (decision) =>
-    decision.cls ? decision.cls.name : decision.background ? BACKGROUND.name : UNSURE.name;
+  const styleOf = (decision) =>
+    decision.cls || (decision.other ? OTHER_ITEM : decision.background ? BACKGROUND : UNSURE);
+  const nameOf = (decision) => styleOf(decision).name;
 
   /** The classes that are real materials (everything except a Background class). */
   const materials = () => classes.filter((c) => !c.isBackground);
@@ -384,7 +399,13 @@
         category: nameOf(decision),
         guess: decision.cls ? "" : decision.guess ? decision.guess.name : "",
         confidence: decision.score == null ? "" : decision.score.toFixed(2),
-        decidedBy: item.override ? "you" : "model",
+        decidedBy: item.override
+          ? "you"
+          : item.learned && item.learned.weight > 0
+            ? "your examples"
+            : item.source === "ai"
+              ? "AI"
+              : "model",
       };
     });
   }
@@ -493,7 +514,7 @@
   }
 
   /** Save an item as an example with this label (replacing any example saved for it before). */
-  async function saveExample(item, key) {
+  async function saveExample(item, key, corrected = false) {
     if (!item.features || !item.crop) return false;
     if (item.exampleId) await Learning.remove(item.exampleId);
     const cls = classes.find((c) => c.key === key);
@@ -504,6 +525,7 @@
       embedding: item.features,
       image: item.crop.toDataURL("image/jpeg", 0.85),
       created: new Date().toISOString(),
+      corrected, // true = the user changed the label (these are shown to the AI first)
     };
     try {
       await Learning.add(example);
@@ -645,16 +667,42 @@
     if (!model) return; // init() calls scanPhoto again when the model is ready
     await new Promise((resolve) => setTimeout(resolve, 30)); // let the message appear
 
+    // the phone's detector also measures the table colour, used to pad cut-outs
     const result = Detector.findItems(photo, photo.naturalWidth, photo.naturalHeight, {
       processSize: 360,
       sensitivity: settings.sensitivity,
       minSizePercent: settings.minSizePercent,
     });
     background = result.background;
-    photoMask = result.mask;
+
+    let aiProblem = "";
+    if (aiReady()) {
+      busy.textContent = "Asking the AI…";
+      try {
+        const found = await AiDetector.findItems(
+          photo,
+          photo.naturalWidth,
+          photo.naturalHeight,
+          materials().map((c) => c.label),
+          examplesForAi(),
+          ai,
+        );
+        items = found.map((f) => aiItem(f));
+        lastScanBy = "ai";
+        photoMask = null;
+      } catch (error) {
+        console.error(error);
+        aiProblem = error.message;
+      }
+    }
+    if (!aiReady() || aiProblem) {
+      items = result.boxes.map((box) => ({ box }));
+      lastScanBy = "phone";
+      photoMask = result.mask;
+    }
     updatePhotoMask();
-    items = result.boxes.map((box) => ({ box }));
     resetFeedback();
+    showScanSource(aiProblem);
 
     busy.textContent = `Checking ${plural(items.length, "item", "items")}…`;
     for (const item of items) await classifyPhotoItem(item);
@@ -662,24 +710,133 @@
     renderPhoto();
   }
 
-  async function classifyPhotoItem(item) {
-    const { scores, crop } = await scoreItem(
-      item.box,
-      photo,
-      photo.naturalWidth,
-      photo.naturalHeight,
-      background,
-      PHOTO_VIEWS,
+  /* ---------- AI detector ---------- */
+
+  const aiReady = () => ai.on && Boolean(ai.serverUrl || ai.apiKey) && Boolean(ai.model);
+
+  /** Turn one AI answer into an item, with scores in the model's class order. */
+  function aiItem(found) {
+    const k = classes.findIndex((c) => c.label === found.label);
+    const rest = classes.length > 1 ? (1 - found.confidence) / (classes.length - 1) : 0;
+    const scores = classes.map((c, i) => (i === k ? found.confidence : k < 0 ? 0 : rest));
+    return {
+      box: found.box,
+      source: "ai",
+      aiScores: scores,
+      aiOther: k < 0,
+      aiConfidence: found.confidence,
+      aiDescription: found.description,
+    };
+  }
+
+  /**
+   * The checked examples to show the AI: corrections first (they teach the most),
+   * then the newest, and at most one "not an item" in three.
+   */
+  function examplesForAi() {
+    if (!learningOn) return [];
+    const all = Learning.all().sort(
+      (a, b) => (b.corrected ? 1 : 0) - (a.corrected ? 1 : 0) || b.created.localeCompare(a.created),
     );
-    item.modelScores = scores;
-    item.crop = crop;
-    item.features = featureModel ? Learning.features(featureModel, crop) : null;
+    const chosen = [];
+    let notItems = 0;
+    for (const example of all) {
+      if (chosen.length >= AiDetector.MAX_EXAMPLES) break;
+      if (example.key === NOT_ITEM) {
+        if (notItems >= Math.ceil(AiDetector.MAX_EXAMPLES / 3)) continue;
+        notItems++;
+        chosen.push({
+          image: example.image,
+          answer: "not an item (shadow, light or table): do not box this",
+        });
+        continue;
+      }
+      const cls = classes.find((c) => c.key === example.key);
+      if (cls) chosen.push({ image: example.image, answer: cls.label });
+    }
+    return chosen;
+  }
+
+  /** Say who found the items, and why the AI wasn't used if it failed. */
+  function showScanSource(problem) {
+    const note = $("scan-source");
+    if (problem) {
+      note.textContent = `AI not used: ${problem}. Items found by the phone's own detector instead.`;
+      note.className = "warn";
+    } else if (lastScanBy === "ai") {
+      const n = examplesForAi().length;
+      note.textContent = `Found by AI (${ai.model})${n ? `, using ${n} of your checked examples` : ""}.`;
+      note.className = "";
+    } else {
+      note.textContent = "Found by the phone's own detector (no internet needed).";
+      note.className = "";
+    }
+  }
+
+  function loadAiSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem("recycling-ai") || "{}");
+      Object.assign(ai, saved);
+    } catch (error) {
+      // storage not available: settings last until the page closes
+    }
+    if (!ai.model) ai.model = DEFAULT_AI_MODEL;
+    $("setting-use-ai").checked = ai.on;
+    $("setting-ai-key").value = ai.apiKey;
+    $("setting-ai-model").value = ai.model;
+    $("setting-ai-server").value = ai.serverUrl;
+    updateAiState();
+  }
+
+  function saveAiSettings() {
+    ai.on = $("setting-use-ai").checked;
+    ai.apiKey = $("setting-ai-key").value.trim();
+    ai.model = $("setting-ai-model").value.trim() || DEFAULT_AI_MODEL;
+    ai.serverUrl = $("setting-ai-server").value.trim();
+    $("setting-ai-model").value = ai.model;
+    try {
+      localStorage.setItem("recycling-ai", JSON.stringify(ai));
+    } catch (error) {
+      // fine: works until the page closes
+    }
+    updateAiState();
+  }
+
+  function updateAiState() {
+    const state = !ai.on ? "off" : aiReady() ? "on" : "needs a key";
+    $("ai-state").textContent = state;
+    $("ai-note").textContent =
+      ai.on && !aiReady()
+        ? "Add an API key or a server address, then Save."
+        : ai.on
+          ? `Using ${ai.serverUrl ? "your server" : "the key saved on this device"}.`
+          : "";
+  }
+
+  async function classifyPhotoItem(item) {
+    if (item.source === "ai") {
+      // the AI has labelled it; the cut-out is still needed for the list, examples and learning
+      item.modelScores = item.aiScores;
+      item.crop = cropSquare(item.box, photo, photo.naturalWidth, photo.naturalHeight, background);
+    } else {
+      const { scores, crop } = await scoreItem(
+        item.box,
+        photo,
+        photo.naturalWidth,
+        photo.naturalHeight,
+        background,
+        PHOTO_VIEWS,
+      );
+      item.modelScores = scores;
+      item.crop = crop;
+    }
+    item.features = featureModel ? Learning.features(featureModel, item.crop) : null;
     applyLearning(item);
 
     // small picture for the list
     const thumb = document.createElement("canvas");
     thumb.width = thumb.height = 96;
-    thumb.getContext("2d").drawImage(crop, 0, 0, 96, 96);
+    thumb.getContext("2d").drawImage(item.crop, 0, 0, 96, 96);
     item.thumb = thumb.toDataURL("image/jpeg", 0.8);
   }
 
@@ -741,11 +898,16 @@
         ? "Set by you"
         : decision.learnedNotItem
           ? `${learnedNote}: not an item`
-          : decision.cls
-            ? learnedNote || "Model"
-            : decision.background
-              ? "Looks like table: remove it if the spot is empty"
-              : `Leaning ${decision.guess.name.toLowerCase()}`;
+          : decision.other
+            ? `AI: ${item.aiDescription || "not plastic, can or paper"} (not counted)`
+            : decision.cls
+              ? learnedNote ||
+                (item.source === "ai"
+                  ? `AI${item.aiDescription ? `: ${item.aiDescription}` : ""}`
+                  : "Model")
+              : decision.background
+                ? "Looks like table: remove it if the spot is empty"
+                : `Leaning ${decision.guess.name.toLowerCase()}`;
       if (item.exampleId) source.textContent += " · saved as example";
       middle.append(nameEl, source);
       const score = document.createElement("div");
@@ -784,7 +946,7 @@
     const item = items[selected];
     item.override = key;
     closeEditor();
-    await saveExample(item, key); // a correction is the most useful example of all
+    await saveExample(item, key, true); // a correction is the most useful example of all
     relearnAll();
   }
 
@@ -896,6 +1058,19 @@
   $("btn-rescan").addEventListener("click", scanPhoto);
   $("btn-copy").addEventListener("click", copySummary);
   $("btn-confirm").addEventListener("click", confirmItems);
+  $("btn-ai-save").addEventListener("click", () => {
+    saveAiSettings();
+    if (photo) scanPhoto();
+  });
+  $("setting-use-ai").addEventListener("change", () => {
+    saveAiSettings();
+    if (photo) scanPhoto();
+  });
+  $("btn-ai-forget").addEventListener("click", () => {
+    $("setting-ai-key").value = "";
+    saveAiSettings();
+    $("ai-note").textContent = "Key removed from this device.";
+  });
   $("btn-export-examples").addEventListener("click", exportExamples);
   $("btn-clear-examples").addEventListener("click", clearExamples);
   $("setting-use-learning").addEventListener("change", (event) => {

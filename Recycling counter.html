@@ -103,6 +103,7 @@
           <div class="label" id="results-label">In this photo</div>
           <div id="summary">No photo yet</div>
           <p id="summary-detail">Counts appear here after you take a photo.</p>
+          <p id="scan-source" role="status"></p>
 
           <!-- one coloured total per class + "Not sure", filled in by app.js -->
           <div class="tally" id="tally"></div>
@@ -133,6 +134,59 @@
           </div>
 
           <ul id="item-list"></ul>
+
+          <!-- Which detector: Gemini (AI, online) or the one built into the app (offline) -->
+          <details id="ai-panel">
+            <summary>AI detector: <span id="ai-state">off</span></summary>
+            <div class="setting">
+              <label class="check" for="setting-use-ai">
+                <input id="setting-use-ai" type="checkbox" />
+                <span>Use AI (Google Gemini) to find and label items</span>
+              </label>
+              <p>
+                Needs internet. Each photo is sent to Google with up to 8 of your checked examples.
+                Without AI, the app uses its own detector and model on this phone.
+              </p>
+            </div>
+            <div class="setting">
+              <label for="setting-ai-key"><span>Gemini API key</span></label>
+              <p>
+                Free from aistudio.google.com → Get API key. Saved on this device only. Don't use
+                this on a shared computer: use a server address instead.
+              </p>
+              <input
+                id="setting-ai-key"
+                class="text"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Paste your key"
+              />
+            </div>
+            <div class="setting">
+              <label for="setting-ai-model"><span>Model</span></label>
+              <input id="setting-ai-model" class="text" type="text" spellcheck="false" />
+            </div>
+            <div class="setting">
+              <label for="setting-ai-server"><span>Server address (optional)</span></label>
+              <p>
+                For a public website: your own small server that holds the key (see
+                tools/gemini-proxy-worker.js). When set, the key above is not used.
+              </p>
+              <input
+                id="setting-ai-server"
+                class="text"
+                type="url"
+                spellcheck="false"
+                placeholder="https://….workers.dev"
+              />
+            </div>
+            <div class="learn-buttons">
+              <button id="btn-ai-save" class="primary" type="button">Save and scan again</button>
+              <button id="btn-ai-forget" type="button">Forget key</button>
+            </div>
+            <p class="tip" id="ai-note" role="status"></p>
+          </details>
 
           <!-- What this phone has learned from corrections, and exporting it for Teachable Machine -->
           <details id="learning-panel">
@@ -3761,6 +3815,235 @@ const Learning = (() => {
 </script>
     <script>
 /* =========================================================
+   ai-detector.js – finds and labels items with Google Gemini
+   ---------------------------------------------------------
+   One request does both jobs the app used to do in two steps:
+   it finds every separate item in the photo AND says what
+   material each one is.
+
+   What is sent:
+     • the photo (made smaller first, to save time and cost)
+     • up to 8 items that people corrected or confirmed in this
+       app, each with its right label ("this was a Can"). This is
+       how the AI "learns" from testing: it can't be retrained,
+       but it sees your examples every time it looks at a photo.
+
+   What comes back (asked for as JSON):
+     [{ "box_2d": [y_min, x_min, y_max, x_max],   // 0–1000 across the photo
+        "label": "Can",                            // one of the classes, or "Other"
+        "description": "crushed drink can",
+        "confidence": 0.9 }]
+
+   Two ways to reach Gemini:
+     • an API key saved on this device (quick for testing in class), or
+     • your own small server that holds the key (see tools/gemini-proxy-worker.js),
+       so a public website never contains the key.
+   ========================================================= */
+
+const AiDetector = (() => {
+  const API = "https://generativelanguage.googleapis.com/v1beta/models";
+  const PHOTO_MAX_SIDE = 1024; // pixels on the longest side of the photo that is sent
+  const MAX_EXAMPLES = 8;
+  const OTHER = "Other";
+
+  /** The photo as a smaller JPEG, without the "data:image/jpeg;base64," start. */
+  function photoAsJpeg(image, width, height) {
+    const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
+  }
+
+  /** The instructions for Gemini. */
+  function instructions(classNames) {
+    return [
+      "You count recyclable items in photos for a recycling app.",
+      "Find EVERY separate physical item in the photo and draw a tight box around each one.",
+      "Each item gets its own box, even when items touch or overlap.",
+      "Do not box shadows, reflections, patches of sunlight, marks or patterns on the table, or the table itself.",
+      `Label each item with exactly one of: ${classNames.join(", ")}, or ${OTHER} if it is none of these.`,
+      "Plastic: plastic bottles, cups, containers, bags and wrappers.",
+      "Can: metal drink or food cans, including crushed ones.",
+      "Paper: paper, cardboard, cartons made of card, newspaper, paper cups.",
+      `${OTHER}: anything else (glass, food, cloth, electronics, people, hands).`,
+      "box_2d is [y_min, x_min, y_max, x_max] with values from 0 to 1000 across the whole photo.",
+      "confidence is how sure you are of the label, from 0 to 1.",
+      "description is a few words, e.g. 'crushed drink can' or 'clear water bottle'.",
+      "If example items are given, they were checked by people: when an item in the photo",
+      "looks like an example, use that example's label.",
+      "Return at most 40 items. Return an empty list if there are no items.",
+    ].join("\n");
+  }
+
+  /** The JSON shape Gemini must reply with. */
+  function replySchema(classNames) {
+    return {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          box_2d: { type: "ARRAY", items: { type: "INTEGER" } },
+          label: { type: "STRING", enum: [...classNames, OTHER] },
+          description: { type: "STRING" },
+          confidence: { type: "NUMBER" },
+        },
+        required: ["box_2d", "label", "confidence"],
+      },
+    };
+  }
+
+  /** The request body: examples first, then the photo. */
+  function buildRequest(photoBase64, classNames, examples) {
+    const parts = [];
+    if (examples.length) {
+      parts.push({ text: `Examples checked by people (${examples.length}):` });
+      examples.forEach((example, i) => {
+        parts.push({ text: `Example ${i + 1}: ${example.answer}` });
+        parts.push({ inlineData: { mimeType: "image/jpeg", data: example.image.split(",")[1] } });
+      });
+    }
+    parts.push({ text: "Now find and label every item in this photo:" });
+    parts.push({ inlineData: { mimeType: "image/jpeg", data: photoBase64 } });
+    return {
+      systemInstruction: { parts: [{ text: instructions(classNames) }] },
+      contents: [{ role: "user", parts }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: replySchema(classNames),
+      },
+    };
+  }
+
+  /** A plain-English message for a failed request. */
+  function explain(status, message) {
+    const text = message || "";
+    if (status === 400 && /api key/i.test(text)) return "the API key is not valid";
+    if (status === 403) return "the API key is not allowed to use Gemini (check the key)";
+    if (status === 404) return "the model name was not found (check it in AI settings)";
+    if (status === 429) return "too many requests or the free limit is used up; wait a minute";
+    if (status >= 500) return "Gemini is busy or down; try again";
+    return text ? text.slice(0, 160) : `error ${status}`;
+  }
+
+  /** Send the request, straight to Google with a key, or through your own server. */
+  async function send(request, { apiKey, model, serverUrl }) {
+    let response;
+    try {
+      if (serverUrl) {
+        response = await fetch(serverUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model, request }),
+        });
+      } else {
+        response = await fetch(`${API}/${encodeURIComponent(model)}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify(request),
+        });
+      }
+    } catch (error) {
+      throw new Error("no connection to the AI (are you online?)");
+    }
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (error) {
+      data = null;
+    }
+    if (!response.ok) throw new Error(explain(response.status, data?.error?.message));
+    return data;
+  }
+
+  /** Read Gemini's reply: the JSON list of items. */
+  function readReply(data) {
+    if (data?.promptFeedback?.blockReason) {
+      throw new Error(`the AI refused the photo (${data.promptFeedback.blockReason})`);
+    }
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const text = parts
+      .map((p) => p.text || "")
+      .join("")
+      .trim()
+      .replace(/^```(?:json)?\s*|\s*```$/g, ""); // in case it wraps the JSON in a code block
+    if (!text) throw new Error("the AI sent an empty reply");
+    let list;
+    try {
+      list = JSON.parse(text);
+    } catch (error) {
+      throw new Error("the AI's reply was not readable");
+    }
+    if (!Array.isArray(list)) list = list.items || [];
+    return list;
+  }
+
+  /** Turn one reply item into a box in fractions of the photo (0–1), or null if unusable. */
+  function toBox(found) {
+    const b = found.box_2d;
+    if (!Array.isArray(b) || b.length !== 4 || b.some((v) => !Number.isFinite(Number(v)))) {
+      return null;
+    }
+    const clamp = (v) => Math.max(0, Math.min(1000, Number(v))) / 1000;
+    const [y1, x1, y2, x2] = b.map(clamp);
+    const x = Math.min(x1, x2);
+    const y = Math.min(y1, y2);
+    const w = Math.abs(x2 - x1);
+    const h = Math.abs(y2 - y1);
+    if (w < 0.01 || h < 0.01) return null;
+    return { x, y, w, h };
+  }
+
+  /**
+   * Find and label the items in a photo.
+   *   image, width, height: the photo
+   *   classNames: the app's classes, e.g. ["Plastic", "Can", "Paper"]
+   *   examples: [{ image: data URL, answer: "Can" or "not an item (…)" }]
+   *   connection: { apiKey, model, serverUrl }
+   * Returns [{ box, label, description, confidence }], label being a class name or "Other".
+   */
+  async function findItems(image, width, height, classNames, examples, connection) {
+    const request = buildRequest(
+      photoAsJpeg(image, width, height),
+      classNames,
+      examples.slice(0, MAX_EXAMPLES),
+    );
+    const list = readReply(await send(request, connection));
+    const items = [];
+    for (const found of list) {
+      const box = toBox(found);
+      if (!box) continue;
+      const label = classNames.find(
+        (name) =>
+          name.toLowerCase() ===
+          String(found.label || "")
+            .trim()
+            .toLowerCase(),
+      );
+      const confidence = Number(found.confidence);
+      items.push({
+        box,
+        label: label || OTHER,
+        description: String(found.description || "").slice(0, 60),
+        confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0.5,
+      });
+    }
+    // reading order: top row first (rows about 15% of the photo high), left to right
+    items.sort((a, b) => {
+      const rowA = Math.floor((a.box.y + a.box.h / 2) / 0.15);
+      const rowB = Math.floor((b.box.y + b.box.h / 2) / 0.15);
+      return rowA - rowB || a.box.x - b.box.x;
+    });
+    return items;
+  }
+
+  return { findItems, OTHER, MAX_EXAMPLES };
+})();
+
+</script>
+    <script>
+/* =========================================================
    app.js – Recycling counter
    ---------------------------------------------------------
    Sections:
@@ -3809,7 +4092,8 @@ const Learning = (() => {
    */
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
-  const APP_VERSION = "v8 · learns from corrections"; // shown in the status pill, to check which code a phone loaded
+  const OTHER_ITEM = { name: "Other", colour: "#5b6478", ink: "#ffffff", text: "#5b6478" }; // AI: not recyclable here
+  const APP_VERSION = "v9 · AI detector"; // shown in the status pill, to check which code a phone loaded
   const CROP_SIZE = 224; // Teachable Machine image models expect 224 × 224 pixels
 
   const settings = {
@@ -3823,6 +4107,16 @@ const Learning = (() => {
   let learningOn = true; // use saved examples when labelling
   let examplesKept = true; // false if this browser can't keep examples after the page closes
   const NOT_ITEM = "__not_item"; // the label saved for boxes the user removed
+
+  // AI detector (see ai-detector.js). Saved in this browser only.
+  const DEFAULT_AI_MODEL = "gemini-flash-latest";
+  const ai = {
+    on: false,
+    apiKey: "",
+    model: DEFAULT_AI_MODEL,
+    serverUrl: "",
+  };
+  let lastScanBy = "phone"; // "ai" or "phone": who found the items in the current photo
   let labels = []; // its class names exactly as trained, e.g. ["Plastic", "Can", "Paper"]
   let classes = []; // one entry per class: { label, key, name, one, many, colour, ink, text }
 
@@ -3881,6 +4175,7 @@ const Learning = (() => {
       buildClassControls();
       setStatus(`Model ready · ${classes.map((c) => c.name).join(" / ")} · ${APP_VERSION}`, "ok");
       updateLearningPanel();
+      loadAiSettings();
       if (photo) scanPhoto();
     } catch (error) {
       console.error(error);
@@ -3983,6 +4278,9 @@ const Learning = (() => {
    */
   function decide(item) {
     if (item.override) return { cls: classes.find((c) => c.key === item.override), score: null };
+    if (item.aiOther && !(item.learned && item.learned.weight >= 0.5)) {
+      return { cls: null, background: true, other: true, score: item.aiConfidence };
+    }
     if (item.learned && item.learned.key === NOT_ITEM && item.learned.weight >= 0.5) {
       return { cls: null, background: true, learnedNotItem: true, score: null };
     }
@@ -3996,9 +4294,9 @@ const Learning = (() => {
       : { cls: null, guess: classes[best], score };
   }
 
-  const styleOf = (decision) => decision.cls || (decision.background ? BACKGROUND : UNSURE);
-  const nameOf = (decision) =>
-    decision.cls ? decision.cls.name : decision.background ? BACKGROUND.name : UNSURE.name;
+  const styleOf = (decision) =>
+    decision.cls || (decision.other ? OTHER_ITEM : decision.background ? BACKGROUND : UNSURE);
+  const nameOf = (decision) => styleOf(decision).name;
 
   /** The classes that are real materials (everything except a Background class). */
   const materials = () => classes.filter((c) => !c.isBackground);
@@ -4146,7 +4444,13 @@ const Learning = (() => {
         category: nameOf(decision),
         guess: decision.cls ? "" : decision.guess ? decision.guess.name : "",
         confidence: decision.score == null ? "" : decision.score.toFixed(2),
-        decidedBy: item.override ? "you" : "model",
+        decidedBy: item.override
+          ? "you"
+          : item.learned && item.learned.weight > 0
+            ? "your examples"
+            : item.source === "ai"
+              ? "AI"
+              : "model",
       };
     });
   }
@@ -4255,7 +4559,7 @@ const Learning = (() => {
   }
 
   /** Save an item as an example with this label (replacing any example saved for it before). */
-  async function saveExample(item, key) {
+  async function saveExample(item, key, corrected = false) {
     if (!item.features || !item.crop) return false;
     if (item.exampleId) await Learning.remove(item.exampleId);
     const cls = classes.find((c) => c.key === key);
@@ -4266,6 +4570,7 @@ const Learning = (() => {
       embedding: item.features,
       image: item.crop.toDataURL("image/jpeg", 0.85),
       created: new Date().toISOString(),
+      corrected, // true = the user changed the label (these are shown to the AI first)
     };
     try {
       await Learning.add(example);
@@ -4407,16 +4712,42 @@ const Learning = (() => {
     if (!model) return; // init() calls scanPhoto again when the model is ready
     await new Promise((resolve) => setTimeout(resolve, 30)); // let the message appear
 
+    // the phone's detector also measures the table colour, used to pad cut-outs
     const result = Detector.findItems(photo, photo.naturalWidth, photo.naturalHeight, {
       processSize: 360,
       sensitivity: settings.sensitivity,
       minSizePercent: settings.minSizePercent,
     });
     background = result.background;
-    photoMask = result.mask;
+
+    let aiProblem = "";
+    if (aiReady()) {
+      busy.textContent = "Asking the AI…";
+      try {
+        const found = await AiDetector.findItems(
+          photo,
+          photo.naturalWidth,
+          photo.naturalHeight,
+          materials().map((c) => c.label),
+          examplesForAi(),
+          ai,
+        );
+        items = found.map((f) => aiItem(f));
+        lastScanBy = "ai";
+        photoMask = null;
+      } catch (error) {
+        console.error(error);
+        aiProblem = error.message;
+      }
+    }
+    if (!aiReady() || aiProblem) {
+      items = result.boxes.map((box) => ({ box }));
+      lastScanBy = "phone";
+      photoMask = result.mask;
+    }
     updatePhotoMask();
-    items = result.boxes.map((box) => ({ box }));
     resetFeedback();
+    showScanSource(aiProblem);
 
     busy.textContent = `Checking ${plural(items.length, "item", "items")}…`;
     for (const item of items) await classifyPhotoItem(item);
@@ -4424,24 +4755,133 @@ const Learning = (() => {
     renderPhoto();
   }
 
-  async function classifyPhotoItem(item) {
-    const { scores, crop } = await scoreItem(
-      item.box,
-      photo,
-      photo.naturalWidth,
-      photo.naturalHeight,
-      background,
-      PHOTO_VIEWS,
+  /* ---------- AI detector ---------- */
+
+  const aiReady = () => ai.on && Boolean(ai.serverUrl || ai.apiKey) && Boolean(ai.model);
+
+  /** Turn one AI answer into an item, with scores in the model's class order. */
+  function aiItem(found) {
+    const k = classes.findIndex((c) => c.label === found.label);
+    const rest = classes.length > 1 ? (1 - found.confidence) / (classes.length - 1) : 0;
+    const scores = classes.map((c, i) => (i === k ? found.confidence : k < 0 ? 0 : rest));
+    return {
+      box: found.box,
+      source: "ai",
+      aiScores: scores,
+      aiOther: k < 0,
+      aiConfidence: found.confidence,
+      aiDescription: found.description,
+    };
+  }
+
+  /**
+   * The checked examples to show the AI: corrections first (they teach the most),
+   * then the newest, and at most one "not an item" in three.
+   */
+  function examplesForAi() {
+    if (!learningOn) return [];
+    const all = Learning.all().sort(
+      (a, b) => (b.corrected ? 1 : 0) - (a.corrected ? 1 : 0) || b.created.localeCompare(a.created),
     );
-    item.modelScores = scores;
-    item.crop = crop;
-    item.features = featureModel ? Learning.features(featureModel, crop) : null;
+    const chosen = [];
+    let notItems = 0;
+    for (const example of all) {
+      if (chosen.length >= AiDetector.MAX_EXAMPLES) break;
+      if (example.key === NOT_ITEM) {
+        if (notItems >= Math.ceil(AiDetector.MAX_EXAMPLES / 3)) continue;
+        notItems++;
+        chosen.push({
+          image: example.image,
+          answer: "not an item (shadow, light or table): do not box this",
+        });
+        continue;
+      }
+      const cls = classes.find((c) => c.key === example.key);
+      if (cls) chosen.push({ image: example.image, answer: cls.label });
+    }
+    return chosen;
+  }
+
+  /** Say who found the items, and why the AI wasn't used if it failed. */
+  function showScanSource(problem) {
+    const note = $("scan-source");
+    if (problem) {
+      note.textContent = `AI not used: ${problem}. Items found by the phone's own detector instead.`;
+      note.className = "warn";
+    } else if (lastScanBy === "ai") {
+      const n = examplesForAi().length;
+      note.textContent = `Found by AI (${ai.model})${n ? `, using ${n} of your checked examples` : ""}.`;
+      note.className = "";
+    } else {
+      note.textContent = "Found by the phone's own detector (no internet needed).";
+      note.className = "";
+    }
+  }
+
+  function loadAiSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem("recycling-ai") || "{}");
+      Object.assign(ai, saved);
+    } catch (error) {
+      // storage not available: settings last until the page closes
+    }
+    if (!ai.model) ai.model = DEFAULT_AI_MODEL;
+    $("setting-use-ai").checked = ai.on;
+    $("setting-ai-key").value = ai.apiKey;
+    $("setting-ai-model").value = ai.model;
+    $("setting-ai-server").value = ai.serverUrl;
+    updateAiState();
+  }
+
+  function saveAiSettings() {
+    ai.on = $("setting-use-ai").checked;
+    ai.apiKey = $("setting-ai-key").value.trim();
+    ai.model = $("setting-ai-model").value.trim() || DEFAULT_AI_MODEL;
+    ai.serverUrl = $("setting-ai-server").value.trim();
+    $("setting-ai-model").value = ai.model;
+    try {
+      localStorage.setItem("recycling-ai", JSON.stringify(ai));
+    } catch (error) {
+      // fine: works until the page closes
+    }
+    updateAiState();
+  }
+
+  function updateAiState() {
+    const state = !ai.on ? "off" : aiReady() ? "on" : "needs a key";
+    $("ai-state").textContent = state;
+    $("ai-note").textContent =
+      ai.on && !aiReady()
+        ? "Add an API key or a server address, then Save."
+        : ai.on
+          ? `Using ${ai.serverUrl ? "your server" : "the key saved on this device"}.`
+          : "";
+  }
+
+  async function classifyPhotoItem(item) {
+    if (item.source === "ai") {
+      // the AI has labelled it; the cut-out is still needed for the list, examples and learning
+      item.modelScores = item.aiScores;
+      item.crop = cropSquare(item.box, photo, photo.naturalWidth, photo.naturalHeight, background);
+    } else {
+      const { scores, crop } = await scoreItem(
+        item.box,
+        photo,
+        photo.naturalWidth,
+        photo.naturalHeight,
+        background,
+        PHOTO_VIEWS,
+      );
+      item.modelScores = scores;
+      item.crop = crop;
+    }
+    item.features = featureModel ? Learning.features(featureModel, item.crop) : null;
     applyLearning(item);
 
     // small picture for the list
     const thumb = document.createElement("canvas");
     thumb.width = thumb.height = 96;
-    thumb.getContext("2d").drawImage(crop, 0, 0, 96, 96);
+    thumb.getContext("2d").drawImage(item.crop, 0, 0, 96, 96);
     item.thumb = thumb.toDataURL("image/jpeg", 0.8);
   }
 
@@ -4503,11 +4943,16 @@ const Learning = (() => {
         ? "Set by you"
         : decision.learnedNotItem
           ? `${learnedNote}: not an item`
-          : decision.cls
-            ? learnedNote || "Model"
-            : decision.background
-              ? "Looks like table: remove it if the spot is empty"
-              : `Leaning ${decision.guess.name.toLowerCase()}`;
+          : decision.other
+            ? `AI: ${item.aiDescription || "not plastic, can or paper"} (not counted)`
+            : decision.cls
+              ? learnedNote ||
+                (item.source === "ai"
+                  ? `AI${item.aiDescription ? `: ${item.aiDescription}` : ""}`
+                  : "Model")
+              : decision.background
+                ? "Looks like table: remove it if the spot is empty"
+                : `Leaning ${decision.guess.name.toLowerCase()}`;
       if (item.exampleId) source.textContent += " · saved as example";
       middle.append(nameEl, source);
       const score = document.createElement("div");
@@ -4546,7 +4991,7 @@ const Learning = (() => {
     const item = items[selected];
     item.override = key;
     closeEditor();
-    await saveExample(item, key); // a correction is the most useful example of all
+    await saveExample(item, key, true); // a correction is the most useful example of all
     relearnAll();
   }
 
@@ -4658,6 +5103,19 @@ const Learning = (() => {
   $("btn-rescan").addEventListener("click", scanPhoto);
   $("btn-copy").addEventListener("click", copySummary);
   $("btn-confirm").addEventListener("click", confirmItems);
+  $("btn-ai-save").addEventListener("click", () => {
+    saveAiSettings();
+    if (photo) scanPhoto();
+  });
+  $("setting-use-ai").addEventListener("change", () => {
+    saveAiSettings();
+    if (photo) scanPhoto();
+  });
+  $("btn-ai-forget").addEventListener("click", () => {
+    $("setting-ai-key").value = "";
+    saveAiSettings();
+    $("ai-note").textContent = "Key removed from this device.";
+  });
   $("btn-export-examples").addEventListener("click", exportExamples);
   $("btn-clear-examples").addEventListener("click", clearExamples);
   $("setting-use-learning").addEventListener("change", (event) => {

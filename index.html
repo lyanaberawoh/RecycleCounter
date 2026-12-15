@@ -103,6 +103,7 @@
           <div class="label" id="results-label">In this photo</div>
           <div id="summary">No photo yet</div>
           <p id="summary-detail">Counts appear here after you take a photo.</p>
+          <p id="scan-source" role="status"></p>
 
           <!-- one coloured total per class + "Not sure", filled in by app.js -->
           <div class="tally" id="tally"></div>
@@ -133,6 +134,59 @@
           </div>
 
           <ul id="item-list"></ul>
+
+          <!-- Which detector: Gemini (AI, online) or the one built into the app (offline) -->
+          <details id="ai-panel">
+            <summary>AI detector: <span id="ai-state">off</span></summary>
+            <div class="setting">
+              <label class="check" for="setting-use-ai">
+                <input id="setting-use-ai" type="checkbox" />
+                <span>Use AI (Google Gemini) to find and label items</span>
+              </label>
+              <p>
+                Needs internet. Each photo is sent to Google with up to 8 of your checked examples.
+                Without AI, the app uses its own detector and model on this phone.
+              </p>
+            </div>
+            <div class="setting">
+              <label for="setting-ai-key"><span>Gemini API key</span></label>
+              <p>
+                Free from aistudio.google.com → Get API key. Saved on this device only. Don't use
+                this on a shared computer: use a server address instead.
+              </p>
+              <input
+                id="setting-ai-key"
+                class="text"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Paste your key"
+              />
+            </div>
+            <div class="setting">
+              <label for="setting-ai-model"><span>Model</span></label>
+              <input id="setting-ai-model" class="text" type="text" spellcheck="false" />
+            </div>
+            <div class="setting">
+              <label for="setting-ai-server"><span>Server address (optional)</span></label>
+              <p>
+                For a public website: your own small server that holds the key (see
+                tools/gemini-proxy-worker.js). When set, the key above is not used.
+              </p>
+              <input
+                id="setting-ai-server"
+                class="text"
+                type="url"
+                spellcheck="false"
+                placeholder="https://….workers.dev"
+              />
+            </div>
+            <div class="learn-buttons">
+              <button id="btn-ai-save" class="primary" type="button">Save and scan again</button>
+              <button id="btn-ai-forget" type="button">Forget key</button>
+            </div>
+            <p class="tip" id="ai-note" role="status"></p>
+          </details>
 
           <!-- What this phone has learned from corrections, and exporting it for Teachable Machine -->
           <details id="learning-panel">
@@ -239,6 +293,7 @@
     <!-- App code -->
     <script src="js/detector.js"></script>
     <script src="js/learning.js"></script>
+    <script src="js/ai-detector.js"></script>
     <script src="js/app.js"></script>
   </body>
 </html>

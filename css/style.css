@@ -547,6 +547,16 @@ summary {
   height: 40px;
   accent-color: var(--plastic);
 }
+.setting input.text {
+  height: 44px;
+  padding: 0 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 16px; /* 16px stops phones zooming in */
+  background: #fff;
+  color: inherit;
+}
 .setting p {
   margin: 0 0 6px;
   font-size: 13px;
@@ -648,4 +658,20 @@ summary {
 .webcam-buttons .capture {
   background: #fff;
   color: var(--navy);
+}
+
+/* who found the items: AI or the phone */
+#scan-source {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+#scan-source.warn {
+  color: #b45309;
+  font-weight: 600;
+}
+
+#ai-state {
+  margin-left: 0.3em;
+  color: var(--muted);
 }
