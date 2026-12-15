@@ -22,7 +22,7 @@
    ========================================================= */
 
 window.APP_CONFIG = {
-  aiServerUrl: "",
+  aiServerUrl: "https://recycling-ai.yourname.workers.dev",
   geminiApiKey: "",
   aiModel: "gemini-flash-latest",
 };
