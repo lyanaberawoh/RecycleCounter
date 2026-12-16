@@ -1,50 +1,54 @@
 /* =========================================================
-   ai-detector.js – finds and labels items with Google Gemini
+   ai-detector.js – finds and labels items with a Groq vision model
    ---------------------------------------------------------
-   One request does both jobs the app used to do in two steps:
-   it finds every separate item in the photo AND says what
-   material each one is.
+   One request does both jobs: it finds every separate item in
+   the photo AND says what material each one is.
 
-   What is sent:
-     • the photo (made smaller first, to save time and cost)
-     • up to 8 items that people corrected or confirmed in this
-       app, each with its right label ("this was a Can"). This is
-       how the AI "learns" from testing: it can't be retrained,
-       but it sees your examples every time it looks at a photo.
+   What is sent (Groq's OpenAI-style "chat completions" format):
+     • the photo (made smaller first, to save time)
+     • up to 2 items that people corrected or confirmed in this app,
+       each with its right label ("this was a Can"). This is how the
+       AI "learns" from testing: it isn't retrained, but it sees your
+       examples every time. (Groq's vision model takes at most
+       3 pictures per request: the photo + 2 examples.)
 
    What comes back (asked for as JSON):
-     [{ "box_2d": [y_min, x_min, y_max, x_max],   // 0–1000 across the photo
-        "label": "Can",                            // one of the classes, or "Other"
-        "description": "crushed drink can",
-        "confidence": 0.9 }]
+     { "items": [{ "bbox_2d": [x_min, y_min, x_max, y_max],  // 0–1000 across the photo
+                   "label": "Can",                           // a class, or "Other"
+                   "description": "crushed drink can",
+                   "confidence": 0.9 }] }
 
-   Two ways to reach Gemini:
-     • an API key saved on this device (quick for testing in class), or
-     • your own small server that holds the key (see tools/gemini-proxy-worker.js),
-       so a public website never contains the key.
+   Two ways to reach Groq:
+     • your own small server that holds the key (tools/groq-proxy-worker.js),
+       so a public website never contains the key, or
+     • a Groq API key saved on this device (quick for testing).
    ========================================================= */
 
 const AiDetector = (() => {
-  const API = "https://generativelanguage.googleapis.com/v1beta/models";
+  const API = "https://api.groq.com/openai/v1/chat/completions";
   const PHOTO_MAX_SIDE = 1024; // pixels on the longest side of the photo that is sent
-  const MAX_EXAMPLES = 8;
+  const MAX_EXAMPLES = 2; // Groq's vision model: 3 pictures per request = photo + 2 examples
   const OTHER = "Other";
 
-  /** The photo as a smaller JPEG, without the "data:image/jpeg;base64," start. */
+  /** The photo as a smaller JPEG data URL, and the size it was sent at. */
   function photoAsJpeg(image, width, height) {
     const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(width, height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
     canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
+    return {
+      url: canvas.toDataURL("image/jpeg", 0.85),
+      width: canvas.width,
+      height: canvas.height,
+    };
   }
 
-  /** The instructions for Gemini. */
+  /** The instructions for the AI. */
   function instructions(classNames) {
     return [
       "You count recyclable items in photos for a recycling app.",
-      "Find EVERY separate physical item in the photo and draw a tight box around each one.",
+      "Find EVERY separate physical item in the LAST picture and draw a tight box around each one.",
       "Each item gets its own box, even when items touch or overlap.",
       "Do not box shadows, reflections, patches of sunlight, marks or patterns on the table, or the table itself.",
       `Label each item with exactly one of: ${classNames.join(", ")}, or ${OTHER} if it is none of these.`,
@@ -52,82 +56,77 @@ const AiDetector = (() => {
       "Can: metal drink or food cans, including crushed ones.",
       "Paper: paper, cardboard, cartons made of card, newspaper, paper cups.",
       `${OTHER}: anything else (glass, food, cloth, electronics, people, hands).`,
-      "box_2d is [y_min, x_min, y_max, x_max] with values from 0 to 1000 across the whole photo.",
+      "bbox_2d is [x_min, y_min, x_max, y_max] with values from 0 to 1000 across the whole photo",
+      "(0,0 is the top-left corner, 1000,1000 the bottom-right corner).",
       "confidence is how sure you are of the label, from 0 to 1.",
       "description is a few words, e.g. 'crushed drink can' or 'clear water bottle'.",
-      "If example items are given, they were checked by people: when an item in the photo",
-      "looks like an example, use that example's label.",
-      "Return at most 40 items. Return an empty list if there are no items.",
+      "Earlier pictures, if any, are single items checked by people: when an item in the photo",
+      "looks like one of them, use that example's label.",
+      "Reply with JSON only, in exactly this shape:",
+      '{"items":[{"bbox_2d":[x_min,y_min,x_max,y_max],"label":"...","description":"...","confidence":0.9}]}',
+      'Return at most 40 items. If there are no items, reply {"items":[]}.',
     ].join("\n");
   }
 
-  /** The JSON shape Gemini must reply with. */
-  function replySchema(classNames) {
-    return {
-      type: "ARRAY",
-      items: {
-        type: "OBJECT",
-        properties: {
-          box_2d: { type: "ARRAY", items: { type: "INTEGER" } },
-          label: { type: "STRING", enum: [...classNames, OTHER] },
-          description: { type: "STRING" },
-          confidence: { type: "NUMBER" },
-        },
-        required: ["box_2d", "label", "confidence"],
-      },
-    };
-  }
-
   /** The request body: examples first, then the photo. */
-  function buildRequest(photoBase64, classNames, examples) {
-    const parts = [];
-    if (examples.length) {
-      parts.push({ text: `Examples checked by people (${examples.length}):` });
-      examples.forEach((example, i) => {
-        parts.push({ text: `Example ${i + 1}: ${example.answer}` });
-        parts.push({ inlineData: { mimeType: "image/jpeg", data: example.image.split(",")[1] } });
+  function buildRequest(photoUrl, classNames, examples, model) {
+    const content = [];
+    examples.forEach((example, i) => {
+      content.push({
+        type: "text",
+        text: `Example ${i + 1} (checked by a person): ${example.answer}`,
       });
-    }
-    parts.push({ text: "Now find and label every item in this photo:" });
-    parts.push({ inlineData: { mimeType: "image/jpeg", data: photoBase64 } });
-    return {
-      systemInstruction: { parts: [{ text: instructions(classNames) }] },
-      contents: [{ role: "user", parts }],
-      generationConfig: {
-        responseMimeType: "application/json",
-        responseSchema: replySchema(classNames),
-      },
+      content.push({ type: "image_url", image_url: { url: example.image } });
+    });
+    content.push({ type: "text", text: "Now find and label every item in this photo:" });
+    content.push({ type: "image_url", image_url: { url: photoUrl } });
+    const request = {
+      model,
+      messages: [
+        { role: "system", content: instructions(classNames) },
+        { role: "user", content },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.2,
+      max_completion_tokens: 4096,
     };
+    // Qwen models can "think" first; for this job a direct answer is faster and just as good
+    if (/qwen/i.test(model)) request.reasoning_effort = "none";
+    return request;
   }
 
-  /** A plain-English message for a failed request, with Google's or the worker's own reason. */
+  /** A plain-English message for a failed request, with Groq's or the worker's own reason. */
   function explain(status, message) {
     const text = (message || "").slice(0, 160);
     const reason = text ? ` (${text})` : "";
-    if (/GEMINI_API_KEY/.test(text) || /^Not allowed/.test(text)) return text; // from your worker
-    if (status === 400 && /api key/i.test(text)) return "the API key is not valid";
-    if (status === 403) return `the API key is not allowed to use Gemini${reason}`;
-    if (status === 404) return `the model name was not found${reason}`;
+    if (/GROQ_API_KEY/.test(text) || /^Not allowed/.test(text)) return text; // from your worker
+    if (status === 401) return "the Groq API key is not valid";
+    if (status === 403) return `the Groq API key is not allowed to do this${reason}`;
+    if (status === 404 || /model.*(not found|does not exist|decommissioned)/i.test(text)) {
+      return `the model name was not found: check aiModel in config.js${reason}`;
+    }
+    if (status === 413) return "the photo is too large for the AI";
     if (status === 429)
       return `too many requests or the free limit is used up; wait a minute${reason}`;
-    if (status >= 500) return `Gemini is busy or down${reason}`;
+    if (status >= 500 || status === 498) return `the AI is busy or down${reason}`;
     return text || `error ${status}`;
   }
 
-  /** Send the request once, straight to Google with a key, or through your own server. */
-  async function sendOnce(request, { apiKey, model, serverUrl }) {
+  /** Send the request once, through your server or straight to Groq with a key. */
+  async function sendOnce(request, { apiKey, serverUrl }) {
     let response;
     try {
       if (serverUrl) {
+        // sent as plain text, so the browser doesn't have to ask the server for permission first
         response = await fetch(serverUrl, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model, request }),
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(request),
         });
       } else {
-        response = await fetch(`${API}/${encodeURIComponent(model)}:generateContent`, {
+        response = await fetch(API, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
           body: JSON.stringify(request),
         });
       }
@@ -142,10 +141,12 @@ const AiDetector = (() => {
     } catch (error) {
       data = null;
     }
-    if (!response.ok) {
-      const problem = new Error(explain(response.status, data?.error?.message));
-      problem.status = response.status;
-      problem.fromWorker = /GEMINI_API_KEY|^Not allowed/.test(data?.error?.message || "");
+    if (!response.ok || data?.error) {
+      const status = response.ok ? 0 : response.status;
+      const message = data?.error?.message || (typeof data?.error === "string" ? data.error : "");
+      const problem = new Error(explain(status, message));
+      problem.status = status;
+      problem.fromWorker = /GROQ_API_KEY|^Not allowed/.test(message);
       throw problem;
     }
     return data;
@@ -153,53 +154,61 @@ const AiDetector = (() => {
 
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  /**
-   * Send the request. Gemini sometimes answers "overloaded" (error 500 or 503) for a
-   * moment, so those are tried again: after 2 seconds, then after 5 seconds.
-   */
+  /** Send the request; if the AI is briefly busy (error 5xx), try again after 2 s, then 5 s. */
   async function send(request, connection) {
     const delays = [2000, 5000];
     for (let attempt = 0; ; attempt++) {
       try {
         return await sendOnce(request, connection);
       } catch (problem) {
-        const busy = problem.status >= 500 && !problem.fromWorker;
+        const busy = (problem.status >= 500 || problem.status === 498) && !problem.fromWorker;
         if (!busy || attempt >= delays.length) throw problem;
         await wait(delays[attempt]);
       }
     }
   }
 
-  /** Read Gemini's reply: the JSON list of items. */
+  /** Read the reply: the list of items. */
   function readReply(data) {
-    if (data?.promptFeedback?.blockReason) {
-      throw new Error(`the AI refused the photo (${data.promptFeedback.blockReason})`);
-    }
-    const parts = data?.candidates?.[0]?.content?.parts || [];
-    const text = parts
-      .map((p) => p.text || "")
-      .join("")
+    let text = String(data?.choices?.[0]?.message?.content || "");
+    text = text
+      .replace(/<think>[\s\S]*?<\/think>/g, "") // in case the model shows its thinking
       .trim()
       .replace(/^```(?:json)?\s*|\s*```$/g, ""); // in case it wraps the JSON in a code block
     if (!text) throw new Error("the AI sent an empty reply");
-    let list;
+    let reply;
     try {
-      list = JSON.parse(text);
+      reply = JSON.parse(text);
     } catch (error) {
-      throw new Error("the AI's reply was not readable");
+      const match = text.match(/\{[\s\S]*\}|\[[\s\S]*\]/); // the JSON inside other words
+      try {
+        reply = JSON.parse(match ? match[0] : "");
+      } catch (again) {
+        throw new Error("the AI's reply was not readable");
+      }
     }
-    if (!Array.isArray(list)) list = list.items || [];
-    return list;
+    if (Array.isArray(reply)) return reply;
+    return Array.isArray(reply.items) ? reply.items : [];
   }
 
-  /** Turn one reply item into a box in fractions of the photo (0–1), or null if unusable. */
-  function toBox(found) {
-    const b = found.box_2d;
+  /**
+   * Turn one reply item into a box in fractions of the photo (0–1), or null if unusable.
+   * Values should be 0–1000; if any is bigger, the model used pixels of the sent photo instead.
+   */
+  function toBox(found, sentWidth, sentHeight) {
+    const b = found.bbox_2d || found.box_2d || found.box || found.bbox;
     if (!Array.isArray(b) || b.length !== 4 || b.some((v) => !Number.isFinite(Number(v)))) {
       return null;
     }
-    const clamp = (v) => Math.max(0, Math.min(1000, Number(v))) / 1000;
-    const [y1, x1, y2, x2] = b.map(clamp);
+    let [x1, y1, x2, y2] = b.map(Number);
+    const pixels = Math.max(x1, y1, x2, y2) > 1000;
+    const sx = pixels ? sentWidth : 1000;
+    const sy = pixels ? sentHeight : 1000;
+    const clamp = (v) => Math.max(0, Math.min(1, v));
+    x1 = clamp(x1 / sx);
+    x2 = clamp(x2 / sx);
+    y1 = clamp(y1 / sy);
+    y2 = clamp(y2 / sy);
     const x = Math.min(x1, x2);
     const y = Math.min(y1, y2);
     const w = Math.abs(x2 - x1);
@@ -217,23 +226,22 @@ const AiDetector = (() => {
    * Returns [{ box, label, description, confidence }], label being a class name or "Other".
    */
   async function findItems(image, width, height, classNames, examples, connection) {
+    const photo = photoAsJpeg(image, width, height);
     const request = buildRequest(
-      photoAsJpeg(image, width, height),
+      photo.url,
       classNames,
       examples.slice(0, MAX_EXAMPLES),
+      connection.model,
     );
     const list = readReply(await send(request, connection));
     const items = [];
     for (const found of list) {
-      const box = toBox(found);
+      const box = toBox(found, photo.width, photo.height);
       if (!box) continue;
-      const label = classNames.find(
-        (name) =>
-          name.toLowerCase() ===
-          String(found.label || "")
-            .trim()
-            .toLowerCase(),
-      );
+      const answer = String(found.label || "")
+        .trim()
+        .toLowerCase();
+      const label = classNames.find((name) => name.toLowerCase() === answer);
       const confidence = Number(found.confidence);
       items.push({
         box,

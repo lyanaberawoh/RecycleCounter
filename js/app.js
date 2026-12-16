@@ -1,7 +1,7 @@
 /* =========================================================
    app.js – Recycling counter
    ---------------------------------------------------------
-   The AI (Google Gemini, see ai-detector.js) finds and labels the items.
+   The AI (a Groq vision model, see ai-detector.js) finds and labels the items.
    This file does everything around it.
 
    Sections:
@@ -49,7 +49,7 @@
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
   const OTHER_ITEM = { name: "Other", colour: "#5b6478", ink: "#ffffff", text: "#5b6478" }; // AI: not recyclable here
-  const APP_VERSION = "v11 · AI only"; // shown in the status pill, to check which code a phone loaded
+  const APP_VERSION = "v12 · Groq AI"; // shown in the status pill, to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -59,7 +59,7 @@
   const NOT_ITEM = "__not_item"; // the label saved for boxes the user removed
 
   // AI detector (see ai-detector.js). Saved in this browser only.
-  const DEFAULT_AI_MODEL = "gemini-flash-latest";
+  const DEFAULT_AI_MODEL = "qwen/qwen3.8-27b";
   const ai = {
     on: true, // the AI is the only detector
     apiKey: "",
@@ -558,13 +558,11 @@
     // A connection written into config.js: the AI is simply on, with nothing for users to set.
     // Adding ?settings to the address shows the panel again, to test other settings.
     const config = window.APP_CONFIG || {};
-    const builtIn = Boolean(
-      (config.aiServerUrl || "").trim() || (config.geminiApiKey || "").trim(),
-    );
+    const builtIn = Boolean((config.aiServerUrl || "").trim() || (config.groqApiKey || "").trim());
     const showPanel = new URLSearchParams(location.search).has("settings");
     if (builtIn && !showPanel) {
       ai.serverUrl = (config.aiServerUrl || "").trim();
-      ai.apiKey = ai.serverUrl ? "" : (config.geminiApiKey || "").trim();
+      ai.apiKey = ai.serverUrl ? "" : (config.groqApiKey || "").trim();
       ai.model = (config.aiModel || "").trim() || DEFAULT_AI_MODEL;
       $("ai-panel").hidden = true;
       updateAiState();
@@ -573,11 +571,11 @@
     if (builtIn) {
       // start from the built-in connection; what is saved on this device can override it
       ai.serverUrl = (config.aiServerUrl || "").trim();
-      ai.apiKey = (config.geminiApiKey || "").trim();
+      ai.apiKey = (config.groqApiKey || "").trim();
       ai.model = (config.aiModel || "").trim() || DEFAULT_AI_MODEL;
     }
     try {
-      const saved = JSON.parse(localStorage.getItem("recycling-ai") || "{}");
+      const saved = JSON.parse(localStorage.getItem("recycling-ai-groq") || "{}");
       Object.assign(ai, saved);
     } catch (error) {
       // storage not available: settings last until the page closes
@@ -596,7 +594,7 @@
     ai.serverUrl = $("setting-ai-server").value.trim();
     $("setting-ai-model").value = ai.model;
     try {
-      localStorage.setItem("recycling-ai", JSON.stringify(ai));
+      localStorage.setItem("recycling-ai-groq", JSON.stringify(ai));
     } catch (error) {
       // fine: works until the page closes
     }

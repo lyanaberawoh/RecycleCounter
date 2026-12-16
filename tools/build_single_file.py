@@ -4,7 +4,7 @@ Build one self-contained HTML file from this folder.
 Usage:   python tools/build_single_file.py
 Output:  Recycling counter.html
 
-It needs internet like the folder version (the AI runs at Google), and uses
+It needs internet like the folder version (the AI runs at Groq), and uses
 the connection in js/config.js. Don't put a file with a key in it online.
 """
 import pathlib

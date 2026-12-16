@@ -13,8 +13,8 @@
       <div class="wrap">
         <h1>Recycling counter</h1>
         <p>
-          Take a photo of several items and it counts the plastic, cans and paper. An AI (Google
-          Gemini) finds each item and says what it is made of. Needs internet.
+          Take a photo of several items and it counts the plastic, cans and paper. An AI (a Groq
+          vision model) finds each item and says what it is made of. Needs internet.
         </p>
         <div id="status" role="status"><i></i><span>Starting…</span></div>
       </div>
@@ -137,10 +137,10 @@
           <details id="ai-panel">
             <summary>AI settings: <span id="ai-state">not connected</span></summary>
             <div class="setting">
-              <label for="setting-ai-key"><span>Gemini API key</span></label>
+              <label for="setting-ai-key"><span>Groq API key</span></label>
               <p>
-                Free from aistudio.google.com → Get API key. Saved on this device only. Don't use
-                this on a shared computer: use a server address instead.
+                Free from console.groq.com/keys. Saved on this device only. Don't use this on a
+                shared computer: use a server address instead.
               </p>
               <input
                 id="setting-ai-key"
@@ -159,7 +159,7 @@
               <label for="setting-ai-server"><span>Server address (optional)</span></label>
               <p>
                 For a public website: your own small server that holds the key (see
-                tools/gemini-proxy-worker.js). When set, the key above is not used.
+                tools/groq-proxy-worker.js). When set, the key above is not used.
               </p>
               <input
                 id="setting-ai-server"
