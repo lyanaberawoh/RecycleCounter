@@ -100,8 +100,8 @@
 
   function showReady() {
     const names = classes.map((c) => c.name).join(" / ");
-    if (aiReady()) setStatus(`Ready · AI finds ${names}`, "ok");
-    else setStatus("Connect the AI to start (AI settings below)", "err");
+    if (aiReady()) setStatus(`Ready`, "ok");
+    else setStatus("Connect the AI to start", "err");
     $("status").title = `Recycling counter ${APP_VERSION}`;
   }
 
