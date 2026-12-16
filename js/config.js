@@ -25,7 +25,7 @@
    ========================================================= */
 
 window.APP_CONFIG = {
-  aiServerUrl: "",
+  aiServerUrl: "https://groq-proxy.lyanaberawoh21.workers.dev",
   groqApiKey: "",
   aiModel: "qwen/qwen3.8-27b",
 
