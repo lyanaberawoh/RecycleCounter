@@ -6,11 +6,11 @@
 
    What is sent (Groq's OpenAI-style "chat completions" format):
      • the photo (made smaller first, to save time)
-     • up to 2 items that people corrected or confirmed in this app,
+     • 1 item that people corrected or confirmed in this app,
        each with its right label ("this was a Can"). This is how the
        AI "learns" from testing: it isn't retrained, but it sees your
-       examples every time. (Groq's vision model takes at most
-       3 pictures per request: the photo + 2 examples.)
+       example every time. (Kept to 1 so a request fits Groq's
+       free plan; see MAX_EXAMPLES.)
 
    What comes back (asked for as JSON):
      { "items": [{ "bbox_2d": [x_min, y_min, x_max, y_max],  // 0–1000 across the photo
@@ -27,7 +27,11 @@
 const AiDetector = (() => {
   const API = "https://api.groq.com/openai/v1/chat/completions";
   const PHOTO_MAX_SIDE = 1024; // pixels on the longest side of the photo that is sent
-  const MAX_EXAMPLES = 2; // Groq's vision model: 3 pictures per request = photo + 2 examples
+  // Kept small for Groq's free plan (about 8,000 tokens a minute; each picture counts as
+  // about 2,000 and the answer up to OUTPUT_TOKENS). The model takes at most 3 pictures,
+  // so MAX_EXAMPLES can go up to 2 on a paid plan.
+  const MAX_EXAMPLES = 1;
+  const OUTPUT_TOKENS = 1200; // room for the answer: about 30 items
   const OTHER = "Other";
 
   /** The photo as a smaller JPEG data URL, and the size it was sent at. */
@@ -59,12 +63,12 @@ const AiDetector = (() => {
       "bbox_2d is [x_min, y_min, x_max, y_max] with values from 0 to 1000 across the whole photo",
       "(0,0 is the top-left corner, 1000,1000 the bottom-right corner).",
       "confidence is how sure you are of the label, from 0 to 1.",
-      "description is a few words, e.g. 'crushed drink can' or 'clear water bottle'.",
+      "description is 2 to 4 words, e.g. 'crushed drink can' or 'clear water bottle'.",
       "Earlier pictures, if any, are single items checked by people: when an item in the photo",
       "looks like one of them, use that example's label.",
       "Reply with JSON only, in exactly this shape:",
       '{"items":[{"bbox_2d":[x_min,y_min,x_max,y_max],"label":"...","description":"...","confidence":0.9}]}',
-      'Return at most 40 items. If there are no items, reply {"items":[]}.',
+      'Return at most 30 items. If there are no items, reply {"items":[]}.',
     ].join("\n");
   }
 
@@ -88,7 +92,7 @@ const AiDetector = (() => {
       ],
       response_format: { type: "json_object" },
       temperature: 0.2,
-      max_completion_tokens: 4096,
+      max_completion_tokens: OUTPUT_TOKENS,
     };
     // Qwen models can "think" first; for this job a direct answer is faster and just as good
     if (/qwen/i.test(model)) request.reasoning_effort = "none";
@@ -106,6 +110,9 @@ const AiDetector = (() => {
       return `the model name was not found: check aiModel in config.js${reason}`;
     }
     if (status === 413) return "the photo is too large for the AI";
+    if (/request too large|tokens per minute|\(OTPM\)|\(ITPM\)|\(TPM\)/i.test(text)) {
+      return `the request is bigger than your Groq plan allows per minute${reason}`;
+    }
     if (status === 429)
       return `too many requests or the free limit is used up; wait a minute${reason}`;
     if (status >= 500 || status === 498) return `the AI is busy or down${reason}`;
