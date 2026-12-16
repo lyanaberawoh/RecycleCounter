@@ -49,7 +49,7 @@
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8b9479", ink: "#ffffff", text: "#5b6a45" };
   const OTHER_ITEM = { name: "Other", colour: "#5b6a45", ink: "#ffffff", text: "#5b6a45" }; // AI: not recyclable here
-  const APP_VERSION = "v14 · how to use"; // shown in the status pill, to check which code a phone loaded
+  const APP_VERSION = "v15"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -101,7 +101,8 @@
   function showReady() {
     const names = classes.map((c) => c.name).join(" / ");
     if (aiReady()) setStatus(`Ready · AI finds ${names}`, "ok");
-    else setStatus(`Connect the AI to start`, "err");
+    else setStatus("Connect the AI to start (AI settings below)", "err");
+    $("status").title = `Recycling counter ${APP_VERSION}`;
   }
 
   /* ---------- 3. Cutting out an item, deciding its label ---------- */
@@ -919,5 +920,6 @@
   });
 
   // go!
+  console.info(`Recycling counter ${APP_VERSION}`);
   init();
 })();
