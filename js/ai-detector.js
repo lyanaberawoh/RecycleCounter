@@ -5,7 +5,7 @@
    the photo AND says what material each one is.
 
    What is sent (Groq's OpenAI-style "chat completions" format):
-     • the photo (made smaller first, to save time)
+     • the photo, as a 1000 × 1000 square (made smaller and padded with grey)
      • 1 item that people corrected or confirmed in this app,
        each with its right label ("this was a Can"). This is how the
        AI "learns" from testing: it isn't retrained, but it sees your
@@ -13,7 +13,7 @@
        free plan; see MAX_EXAMPLES.)
 
    What comes back (asked for as JSON):
-     { "items": [{ "bbox_2d": [x_min, y_min, x_max, y_max],  // 0–1000 across the photo
+     { "items": [{ "bbox_2d": [x_min, y_min, x_max, y_max],  // pixels on the 1000 × 1000 square
                    "label": "Can",                           // a class, or "Other"
                    "description": "crushed drink can",
                    "confidence": 0.9 }] }
@@ -26,7 +26,7 @@
 
 const AiDetector = (() => {
   const API = "https://api.groq.com/openai/v1/chat/completions";
-  const PHOTO_MAX_SIDE = 1024; // pixels on the longest side of the photo that is sent
+  const SQUARE = 1000; // the photo is sent as a 1000 × 1000 square (see photoAsSquare)
   // Kept small for Groq's free plan (about 8,000 tokens a minute; each picture counts as
   // about 2,000 and the answer up to OUTPUT_TOKENS). The model takes at most 3 pictures,
   // so MAX_EXAMPLES can go up to 2 on a paid plan.
@@ -34,18 +34,25 @@ const AiDetector = (() => {
   const OUTPUT_TOKENS = 1200; // room for the answer: about 30 items
   const OTHER = "Other";
 
-  /** The photo as a smaller JPEG data URL, and the size it was sent at. */
-  function photoAsJpeg(image, width, height) {
-    const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(width, height));
+  /**
+   * The photo as a 1000 × 1000 square JPEG: the photo is shrunk to fit and centred,
+   * with grey bars filling the rest. On this square, pixel positions and "0–1000"
+   * positions are the same numbers, so the boxes come back right whichever way the
+   * model measures them. Returns the picture and where the photo sits inside it.
+   */
+  function photoAsSquare(image, width, height) {
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
-    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-    return {
-      url: canvas.toDataURL("image/jpeg", 0.85),
-      width: canvas.width,
-      height: canvas.height,
-    };
+    canvas.width = canvas.height = SQUARE;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#808080";
+    ctx.fillRect(0, 0, SQUARE, SQUARE);
+    const scale = SQUARE / Math.max(width, height);
+    const w = width * scale;
+    const h = height * scale;
+    const x = (SQUARE - w) / 2;
+    const y = (SQUARE - h) / 2;
+    ctx.drawImage(image, x, y, w, h);
+    return { url: canvas.toDataURL("image/jpeg", 0.85), x, y, w, h };
   }
 
   /** The instructions for the AI. */
@@ -60,8 +67,10 @@ const AiDetector = (() => {
       "Can: metal drink or food cans, including crushed ones.",
       "Paper: paper, cardboard, cartons made of card, newspaper, paper cups.",
       `${OTHER}: anything else (glass, food, cloth, electronics, people, hands).`,
-      "bbox_2d is [x_min, y_min, x_max, y_max] with values from 0 to 1000 across the whole photo",
-      "(0,0 is the top-left corner, 1000,1000 the bottom-right corner).",
+      "The photo is exactly 1000 x 1000 pixels. Grey bars at the edges are padding: never box them.",
+      "bbox_2d is [x_min, y_min, x_max, y_max] in pixels of this 1000 x 1000 photo",
+      "(0,0 is the top-left corner, 1000,1000 the bottom-right corner). x goes left to right, y top to bottom.",
+      "Each box must tightly cover only its own item.",
       "confidence is how sure you are of the label, from 0 to 1.",
       "description is 2 to 4 words, e.g. 'crushed drink can' or 'clear water bottle'.",
       "Earlier pictures, if any, are single items checked by people: when an item in the photo",
@@ -200,28 +209,26 @@ const AiDetector = (() => {
 
   /**
    * Turn one reply item into a box in fractions of the photo (0–1), or null if unusable.
-   * Values should be 0–1000; if any is bigger, the model used pixels of the sent photo instead.
+   * The numbers are positions on the 1000 × 1000 square; `photo` says where the photo
+   * sits inside it, so the grey bars are taken off again.
    */
-  function toBox(found, sentWidth, sentHeight) {
+  function toBox(found, photo) {
     const b = found.bbox_2d || found.box_2d || found.box || found.bbox;
     if (!Array.isArray(b) || b.length !== 4 || b.some((v) => !Number.isFinite(Number(v)))) {
       return null;
     }
-    let [x1, y1, x2, y2] = b.map(Number);
-    const pixels = Math.max(x1, y1, x2, y2) > 1000;
-    const sx = pixels ? sentWidth : 1000;
-    const sy = pixels ? sentHeight : 1000;
+    const [ax, ay, bx, by] = b.map(Number);
     const clamp = (v) => Math.max(0, Math.min(1, v));
-    x1 = clamp(x1 / sx);
-    x2 = clamp(x2 / sx);
-    y1 = clamp(y1 / sy);
-    y2 = clamp(y2 / sy);
-    const x = Math.min(x1, x2);
-    const y = Math.min(y1, y2);
-    const w = Math.abs(x2 - x1);
-    const h = Math.abs(y2 - y1);
+    const fx = (v) => clamp((v - photo.x) / photo.w);
+    const fy = (v) => clamp((v - photo.y) / photo.h);
+    const x1 = fx(Math.min(ax, bx));
+    const x2 = fx(Math.max(ax, bx));
+    const y1 = fy(Math.min(ay, by));
+    const y2 = fy(Math.max(ay, by));
+    const w = x2 - x1;
+    const h = y2 - y1;
     if (w < 0.01 || h < 0.01) return null;
-    return { x, y, w, h };
+    return { x: x1, y: y1, w, h };
   }
 
   /**
@@ -233,7 +240,7 @@ const AiDetector = (() => {
    * Returns [{ box, label, description, confidence }], label being a class name or "Other".
    */
   async function findItems(image, width, height, classNames, examples, connection) {
-    const photo = photoAsJpeg(image, width, height);
+    const photo = photoAsSquare(image, width, height);
     const request = buildRequest(
       photo.url,
       classNames,
@@ -243,7 +250,7 @@ const AiDetector = (() => {
     const list = readReply(await send(request, connection));
     const items = [];
     for (const found of list) {
-      const box = toBox(found, photo.width, photo.height);
+      const box = toBox(found, photo);
       if (!box) continue;
       const answer = String(found.label || "")
         .trim()
