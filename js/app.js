@@ -100,8 +100,8 @@
 
   function showReady() {
     const names = classes.map((c) => c.name).join(" / ");
-    if (aiReady()) setStatus(`Ready · AI finds ${names} · ${APP_VERSION}`, "ok");
-    else setStatus(`Connect the AI to start (AI settings below) · ${APP_VERSION}`, "err");
+    if (aiReady()) setStatus(`Ready · AI finds ${names}`, "ok");
+    else setStatus(`Connect the AI to start`, "err");
   }
 
   /* ---------- 3. Cutting out an item, deciding its label ---------- */
