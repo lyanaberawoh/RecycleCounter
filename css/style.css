@@ -5,14 +5,20 @@
 /* ---------- Colours (light and dark) ---------- */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #070f26);
-  --ink: light-dark(#0f1b33, #e8edf7);
-  --muted: light-dark(#53607a, #9aa6bf);
-  --line: light-dark(#dfe4ee, #1d2a4a);
-  --panel: light-dark(#f3f6fb, #0d1a3a);
-  --navy: #0b1f4b;
-  --plastic: #1d8fe0; /* also the app's accent colour */
-  --unsure: #e0115f;
+  /* Palette: forest #28430a · olive #507b00 · leaf #95c22b · lime #a7d930 · bark #7b4425 */
+  --forest: #28430a;
+  --olive: #507b00;
+  --leaf: #95c22b;
+  --lime: #a7d930;
+  --bark: #7b4425;
+
+  --bg: light-dark(#fbfcf6, #0e1805);
+  --ink: light-dark(#1b2a0a, #eef5e0);
+  --muted: light-dark(#5b6a45, #a6b88a);
+  --line: light-dark(#dde5c8, #2a3f12);
+  --panel: light-dark(#f1f5e4, #16260a);
+  --accent: light-dark(#507b00, #a7d930); /* focus rings, selection, sliders */
+  --unsure: #d1335b;
   /* Each class's own colour is set by app.js (CLASS_STYLE) as --c on the element
      that shows it, with --c-ink for text on that colour and --c-text for text in it */
 }
@@ -91,19 +97,25 @@ button:disabled {
 }
 button:focus-visible,
 .btn:focus-within {
-  outline: 3px solid var(--plastic);
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
 
 .primary {
-  background: var(--navy);
+  background: var(--forest);
   color: #fff;
-  border-color: var(--navy);
+  border-color: var(--forest);
+}
+.primary:hover:not(:disabled) {
+  background: var(--olive);
+  border-color: var(--olive);
 }
 @media (prefers-color-scheme: dark) {
-  .primary {
-    background: var(--plastic);
-    border-color: var(--plastic);
+  .primary,
+  .primary:hover:not(:disabled) {
+    background: var(--lime);
+    border-color: var(--lime);
+    color: var(--forest);
   }
 }
 
@@ -117,8 +129,18 @@ button:focus-visible,
 
 /* ---------- Header ---------- */
 .top {
-  background: var(--navy);
+  background: var(--forest);
   color: #fff;
+  border-bottom: 6px solid var(--leaf);
+}
+.top h1::after {
+  content: "";
+  display: block;
+  width: 64px;
+  height: 5px;
+  margin-top: 12px;
+  border-radius: 3px;
+  background: var(--lime);
 }
 .top h1 {
   font-size: clamp(30px, 5vw, 46px);
@@ -126,7 +148,94 @@ button:focus-visible,
 .top p {
   margin: 8px 0 0;
   max-width: 66ch;
-  color: #c9d4ec;
+  color: #d9e8bd;
+}
+
+/* "How to use" */
+#how-to {
+  margin-top: 18px;
+}
+#how-to summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-weight: 700;
+  color: var(--lime);
+  cursor: pointer;
+  list-style: none;
+}
+#how-to summary::-webkit-details-marker {
+  display: none;
+}
+#how-to summary::after {
+  content: "▾";
+  transition: transform 0.2s;
+}
+#how-to:not([open]) summary::after {
+  transform: rotate(-90deg);
+}
+.steps {
+  list-style: none;
+  counter-reset: step;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.steps li {
+  counter-increment: step;
+  position: relative;
+  padding: 14px 14px 14px 54px;
+  border-radius: 14px;
+  background: #ffffff12;
+  border: 1px solid #ffffff1f;
+  color: #d9e8bd;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--lime);
+  color: var(--forest);
+  font-weight: 800;
+}
+.steps b {
+  display: block;
+  margin-bottom: 2px;
+  color: #fff;
+  font-size: 15px;
+}
+.steps i {
+  font-style: normal;
+  font-weight: 600;
+  color: #fff;
+}
+@media (max-width: 900px) {
+  .steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .steps {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .steps li {
+    padding: 10px 12px 10px 50px;
+  }
+  .steps li::before {
+    top: 10px;
+  }
 }
 
 #status {
@@ -143,11 +252,11 @@ button:focus-visible,
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: #f0a202; /* amber while loading */
+  background: #e8a20c; /* amber while loading */
   flex: none;
 }
 #status.ok i {
-  background: #3ddc97;
+  background: var(--lime);
 }
 #status.err i {
   background: var(--unsure);
@@ -199,7 +308,7 @@ button:focus-visible,
   min-height: 0;
 }
 #photo-stage.drag-over {
-  border-color: var(--plastic);
+  border-color: var(--accent);
   border-style: solid;
 }
 
@@ -268,15 +377,15 @@ button:focus-visible,
   inset: 0;
   display: grid;
   place-items: center;
-  background: #0b1f4bb0;
+  background: #28430ab8;
   color: #fff;
   font-weight: 600;
 }
 
 #btn-add-item[aria-pressed="true"] {
-  background: var(--plastic);
+  background: var(--accent);
   color: #fff;
-  border-color: var(--plastic);
+  border-color: var(--accent);
 }
 
 /* Boxes drawn round each item */
@@ -495,8 +604,8 @@ button:focus-visible,
   cursor: pointer;
 }
 #item-list li.selected {
-  border-color: var(--plastic);
-  box-shadow: 0 0 0 2px var(--plastic);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 #item-list img {
   width: 52px;
@@ -545,7 +654,7 @@ summary {
 .setting input {
   width: 100%;
   height: 40px;
-  accent-color: var(--plastic);
+  accent-color: var(--accent);
 }
 .setting input.text {
   height: 44px;
@@ -570,7 +679,7 @@ summary {
   bottom: calc(env(safe-area-inset-bottom) + 12px);
   transform: translateX(-50%);
   width: min(560px, calc(100% - 24px));
-  background: var(--navy);
+  background: var(--forest);
   color: #fff;
   border-radius: 16px;
   padding: 12px;
@@ -594,7 +703,7 @@ summary {
   font-size: 15px;
 }
 #editor-scores {
-  color: #c9d4ec;
+  color: #d9e8bd;
 }
 .editor-buttons {
   display: grid;
@@ -616,7 +725,7 @@ summary {
 }
 .editor-buttons .done {
   background: #fff;
-  color: var(--navy);
+  color: var(--forest);
 }
 
 /* ---------- Webcam snapshot dialog ---------- */
@@ -631,7 +740,7 @@ summary {
 }
 .webcam-box {
   width: min(720px, 100%);
-  background: var(--navy);
+  background: var(--forest);
   border-radius: 18px;
   padding: 12px;
   color: #fff;
@@ -657,7 +766,7 @@ summary {
 }
 .webcam-buttons .capture {
   background: #fff;
-  color: var(--navy);
+  color: var(--forest);
 }
 
 /* who found the items: AI or the phone */
@@ -667,11 +776,19 @@ summary {
   color: var(--muted);
 }
 #scan-source.warn {
-  color: #b45309;
+  color: light-dark(#9a4a12, #f0a35c);
   font-weight: 600;
 }
 
 #ai-state {
   margin-left: 0.3em;
   color: var(--muted);
+}
+
+/* dark mode: category-coloured text is lightened so it stays readable on the dark green */
+@media (prefers-color-scheme: dark) {
+  #item-list .name,
+  [style*="--c-text"] {
+    color: color-mix(in srgb, var(--c-text, var(--unsure)) 55%, #ffffff);
+  }
 }

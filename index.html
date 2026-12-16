@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0b1f4b" />
+    <meta name="theme-color" content="#28430a" />
     <title>Recycling counter</title>
     <link rel="stylesheet" href="css/style.css" />
   </head>
@@ -13,10 +13,38 @@
       <div class="wrap">
         <h1>Recycling counter</h1>
         <p>
-          Take a photo of several items and it counts the plastic, cans and paper. An AI (a Groq
-          vision model) finds each item and says what it is made of. Needs internet.
+          Snap a photo of your recyclables and the app will count the plastic, cans and paper for
+          you. Each item is found and sorted by AI, so you'll need an internet connection.
         </p>
         <div id="status" role="status"><i></i><span>Starting…</span></div>
+
+        <!-- How to use: open for first-time users; the app remembers if someone folds it away -->
+        <details id="how-to" open>
+          <summary>How to use</summary>
+          <ol class="steps">
+            <li>
+              <b>Lay the items out</b>
+              Put them on a plain surface, apart from each other, in good light without strong
+              shadows.
+            </li>
+            <li>
+              <b>Take a photo</b>
+              Tap <i>Take photo</i> (or <i>Choose photo</i>) and shoot from above, with every item
+              in the frame.
+            </li>
+            <li>
+              <b>Check the results</b>
+              Each item gets a coloured box and label. Tap a wrong box to fix it or remove it, and
+              use
+              <i>Add a missed item</i> for anything the AI skipped.
+            </li>
+            <li>
+              <b>Confirm and save</b>
+              Tap <i>Yes, these are right</i> to help the AI learn, then <i>Copy summary</i> or
+              <i>Download CSV</i> to keep the count.
+            </li>
+          </ol>
+        </details>
       </div>
     </header>
 
@@ -54,19 +82,19 @@
                       stroke-width="2"
                       stroke-dasharray="6 6"
                     />
-                    <g fill="#1d8fe0">
+                    <g fill="#1f7fc4">
                       <rect x="30" y="38" width="26" height="62" rx="9" />
                       <rect x="37" y="26" width="12" height="14" rx="3" />
                     </g>
-                    <g fill="#1d8fe0" opacity=".75">
+                    <g fill="#1f7fc4" opacity=".75">
                       <rect x="84" y="44" width="24" height="56" rx="9" />
                       <rect x="90" y="33" width="12" height="13" rx="3" />
                     </g>
-                    <g fill="#f0a202">
+                    <g fill="#e8a20c">
                       <rect x="138" y="58" width="28" height="42" rx="5" />
                       <rect x="180" y="52" width="28" height="48" rx="5" />
                     </g>
-                    <g fill="#2e9e5b">
+                    <g fill="#7b4425">
                       <path d="M220 62h24l8 8v30h-32z" />
                     </g>
                   </svg>

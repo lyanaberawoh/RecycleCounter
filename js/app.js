@@ -32,24 +32,24 @@
     plastic: {
       one: "plastic",
       many: "plastic",
-      colour: "#1d8fe0",
+      colour: "#1f7fc4",
       ink: "#ffffff",
-      text: "#1d8fe0",
+      text: "#1f7fc4",
     },
-    can: { one: "can", many: "cans", colour: "#f0a202", ink: "#1d1300", text: "#b07400" },
-    paper: { one: "paper", many: "paper", colour: "#23824a", ink: "#ffffff", text: "#23824a" },
+    can: { one: "can", many: "cans", colour: "#e8a20c", ink: "#2a1d00", text: "#a86f00" },
+    paper: { one: "paper", many: "paper", colour: "#7b4425", ink: "#ffffff", text: "#8a4d2a" }, // bark brown, like cardboard
   };
-  const SPARE_COLOURS = ["#7b5cd6", "#0f8a8a", "#c2410c", "#5b6478"];
-  const UNSURE = { name: "Not sure", colour: "#e0115f", ink: "#ffffff", text: "#e0115f" };
+  const SPARE_COLOURS = ["#507b00", "#7b5cd6", "#0f8a8a", "#5b6478"];
+  const UNSURE = { name: "Not sure", colour: "#d1335b", ink: "#ffffff", text: "#d1335b" };
 
   /**
    * A class with one of these names in config.js means "no item here". It is never
    * counted and gets no total or button.
    */
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
-  const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
-  const OTHER_ITEM = { name: "Other", colour: "#5b6478", ink: "#ffffff", text: "#5b6478" }; // AI: not recyclable here
-  const APP_VERSION = "v12 · Groq AI"; // shown in the status pill, to check which code a phone loaded
+  const BACKGROUND = { name: "Table?", colour: "#8b9479", ink: "#ffffff", text: "#5b6a45" };
+  const OTHER_ITEM = { name: "Other", colour: "#5b6a45", ink: "#ffffff", text: "#5b6a45" }; // AI: not recyclable here
+  const APP_VERSION = "v14 · how to use"; // shown in the status pill, to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -829,6 +829,20 @@
   $("btn-rescan").addEventListener("click", scanPhoto);
   $("btn-copy").addEventListener("click", copySummary);
   $("btn-confirm").addEventListener("click", confirmItems);
+
+  // "How to use": remember if it was folded away, so returning users see the app first
+  try {
+    if (localStorage.getItem("recycling-howto") === "closed") $("how-to").open = false;
+  } catch (error) {
+    // storage not available: it simply starts open
+  }
+  $("how-to").addEventListener("toggle", () => {
+    try {
+      localStorage.setItem("recycling-howto", $("how-to").open ? "open" : "closed");
+    } catch (error) {
+      // fine
+    }
+  });
   $("btn-ai-save").addEventListener("click", () => {
     saveAiSettings();
     if (photo) scanPhoto();
