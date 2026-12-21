@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0b1f4b" />
+    <meta name="theme-color" content="#28430a" />
     <title>Recycling counter</title>
     <link rel="stylesheet" href="css/style.css" />
   </head>
@@ -13,10 +13,38 @@
       <div class="wrap">
         <h1>Recycling counter</h1>
         <p>
-          Take a photo of several items and it counts the plastic, cans and paper. An AI (a Groq
-          vision model) finds each item and says what it is made of. Needs internet.
+          Snap a photo of your recyclables and the app will count the plastic, cans and paper for
+          you. Each item is found and sorted by AI, so you'll need an internet connection.
         </p>
-        <div id="status" role="status"><i></i><span>Starting…</span></div>
+        <div id="status" role="status"><i></i><span>Connecting</span></div>
+
+        <!-- How to use: open for first-time users; the app remembers if someone folds it away -->
+        <details id="how-to" open>
+          <summary>How to use</summary>
+          <ol class="steps">
+            <li>
+              <b>Lay the items out</b>
+              Put them on a plain surface, apart from each other, in good light without strong
+              shadows.
+            </li>
+            <li>
+              <b>Take a photo</b>
+              Tap <i>Take photo</i> (or <i>Choose photo</i>) and shoot from above, with every item
+              in the frame.
+            </li>
+            <li>
+              <b>Check the results</b>
+              Each item gets a coloured box and label. Tap a wrong box to fix it or remove it, and
+              use
+              <i>Add a missed item</i> for anything the AI skipped.
+            </li>
+            <li>
+              <b>Confirm and save</b>
+              Tap <i>Yes, these are right</i> to help the AI learn, then <i>Copy summary</i> or
+              <i>Download CSV</i> to keep the count.
+            </li>
+          </ol>
+        </details>
       </div>
     </header>
 
@@ -54,19 +82,19 @@
                       stroke-width="2"
                       stroke-dasharray="6 6"
                     />
-                    <g fill="#1d8fe0">
+                    <g fill="#1f7fc4">
                       <rect x="30" y="38" width="26" height="62" rx="9" />
                       <rect x="37" y="26" width="12" height="14" rx="3" />
                     </g>
-                    <g fill="#1d8fe0" opacity=".75">
+                    <g fill="#1f7fc4" opacity=".75">
                       <rect x="84" y="44" width="24" height="56" rx="9" />
                       <rect x="90" y="33" width="12" height="13" rx="3" />
                     </g>
-                    <g fill="#f0a202">
+                    <g fill="#e8a20c">
                       <rect x="138" y="58" width="28" height="42" rx="5" />
                       <rect x="180" y="52" width="28" height="48" rx="5" />
                     </g>
-                    <g fill="#2e9e5b">
+                    <g fill="#7b4425">
                       <path d="M220 62h24l8 8v30h-32z" />
                     </g>
                   </svg>
@@ -293,15 +321,15 @@ const Learning = (() => {
    the photo AND says what material each one is.
 
    What is sent (Groq's OpenAI-style "chat completions" format):
-     • the photo (made smaller first, to save time)
-     • up to 2 items that people corrected or confirmed in this app,
+     • the photo, as a 1000 × 1000 square (made smaller and padded with grey)
+     • 1 item that people corrected or confirmed in this app,
        each with its right label ("this was a Can"). This is how the
        AI "learns" from testing: it isn't retrained, but it sees your
-       examples every time. (Groq's vision model takes at most
-       3 pictures per request: the photo + 2 examples.)
+       example every time. (Kept to 1 so a request fits Groq's
+       free plan; see MAX_EXAMPLES.)
 
    What comes back (asked for as JSON):
-     { "items": [{ "bbox_2d": [x_min, y_min, x_max, y_max],  // 0–1000 across the photo
+     { "items": [{ "bbox_2d": [x_min, y_min, x_max, y_max],  // pixels on the 1000 × 1000 square
                    "label": "Can",                           // a class, or "Other"
                    "description": "crushed drink can",
                    "confidence": 0.9 }] }
@@ -314,22 +342,33 @@ const Learning = (() => {
 
 const AiDetector = (() => {
   const API = "https://api.groq.com/openai/v1/chat/completions";
-  const PHOTO_MAX_SIDE = 1024; // pixels on the longest side of the photo that is sent
-  const MAX_EXAMPLES = 2; // Groq's vision model: 3 pictures per request = photo + 2 examples
+  const SQUARE = 1000; // the photo is sent as a 1000 × 1000 square (see photoAsSquare)
+  // Kept small for Groq's free plan (about 8,000 tokens a minute; each picture counts as
+  // about 2,000 and the answer up to OUTPUT_TOKENS). The model takes at most 3 pictures,
+  // so MAX_EXAMPLES can go up to 2 on a paid plan.
+  const MAX_EXAMPLES = 1;
+  const OUTPUT_TOKENS = 1200; // room for the answer: about 30 items
   const OTHER = "Other";
 
-  /** The photo as a smaller JPEG data URL, and the size it was sent at. */
-  function photoAsJpeg(image, width, height) {
-    const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(width, height));
+  /**
+   * The photo as a 1000 × 1000 square JPEG: the photo is shrunk to fit and centred,
+   * with grey bars filling the rest. On this square, pixel positions and "0–1000"
+   * positions are the same numbers, so the boxes come back right whichever way the
+   * model measures them. Returns the picture and where the photo sits inside it.
+   */
+  function photoAsSquare(image, width, height) {
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
-    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-    return {
-      url: canvas.toDataURL("image/jpeg", 0.85),
-      width: canvas.width,
-      height: canvas.height,
-    };
+    canvas.width = canvas.height = SQUARE;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#808080";
+    ctx.fillRect(0, 0, SQUARE, SQUARE);
+    const scale = SQUARE / Math.max(width, height);
+    const w = width * scale;
+    const h = height * scale;
+    const x = (SQUARE - w) / 2;
+    const y = (SQUARE - h) / 2;
+    ctx.drawImage(image, x, y, w, h);
+    return { url: canvas.toDataURL("image/jpeg", 0.85), x, y, w, h };
   }
 
   /** The instructions for the AI. */
@@ -344,15 +383,17 @@ const AiDetector = (() => {
       "Can: metal drink or food cans, including crushed ones.",
       "Paper: paper, cardboard, cartons made of card, newspaper, paper cups.",
       `${OTHER}: anything else (glass, food, cloth, electronics, people, hands).`,
-      "bbox_2d is [x_min, y_min, x_max, y_max] with values from 0 to 1000 across the whole photo",
-      "(0,0 is the top-left corner, 1000,1000 the bottom-right corner).",
+      "The photo is exactly 1000 x 1000 pixels. Grey bars at the edges are padding: never box them.",
+      "bbox_2d is [x_min, y_min, x_max, y_max] in pixels of this 1000 x 1000 photo",
+      "(0,0 is the top-left corner, 1000,1000 the bottom-right corner). x goes left to right, y top to bottom.",
+      "Each box must tightly cover only its own item.",
       "confidence is how sure you are of the label, from 0 to 1.",
-      "description is a few words, e.g. 'crushed drink can' or 'clear water bottle'.",
+      "description is 2 to 4 words, e.g. 'crushed drink can' or 'clear water bottle'.",
       "Earlier pictures, if any, are single items checked by people: when an item in the photo",
       "looks like one of them, use that example's label.",
       "Reply with JSON only, in exactly this shape:",
       '{"items":[{"bbox_2d":[x_min,y_min,x_max,y_max],"label":"...","description":"...","confidence":0.9}]}',
-      'Return at most 40 items. If there are no items, reply {"items":[]}.',
+      'Return at most 30 items. If there are no items, reply {"items":[]}.',
     ].join("\n");
   }
 
@@ -376,7 +417,7 @@ const AiDetector = (() => {
       ],
       response_format: { type: "json_object" },
       temperature: 0.2,
-      max_completion_tokens: 4096,
+      max_completion_tokens: OUTPUT_TOKENS,
     };
     // Qwen models can "think" first; for this job a direct answer is faster and just as good
     if (/qwen/i.test(model)) request.reasoning_effort = "none";
@@ -394,6 +435,9 @@ const AiDetector = (() => {
       return `the model name was not found: check aiModel in config.js${reason}`;
     }
     if (status === 413) return "the photo is too large for the AI";
+    if (/request too large|tokens per minute|\(OTPM\)|\(ITPM\)|\(TPM\)/i.test(text)) {
+      return `the request is bigger than your Groq plan allows per minute${reason}`;
+    }
     if (status === 429)
       return `too many requests or the free limit is used up; wait a minute${reason}`;
     if (status >= 500 || status === 498) return `the AI is busy or down${reason}`;
@@ -481,28 +525,26 @@ const AiDetector = (() => {
 
   /**
    * Turn one reply item into a box in fractions of the photo (0–1), or null if unusable.
-   * Values should be 0–1000; if any is bigger, the model used pixels of the sent photo instead.
+   * The numbers are positions on the 1000 × 1000 square; `photo` says where the photo
+   * sits inside it, so the grey bars are taken off again.
    */
-  function toBox(found, sentWidth, sentHeight) {
+  function toBox(found, photo) {
     const b = found.bbox_2d || found.box_2d || found.box || found.bbox;
     if (!Array.isArray(b) || b.length !== 4 || b.some((v) => !Number.isFinite(Number(v)))) {
       return null;
     }
-    let [x1, y1, x2, y2] = b.map(Number);
-    const pixels = Math.max(x1, y1, x2, y2) > 1000;
-    const sx = pixels ? sentWidth : 1000;
-    const sy = pixels ? sentHeight : 1000;
+    const [ax, ay, bx, by] = b.map(Number);
     const clamp = (v) => Math.max(0, Math.min(1, v));
-    x1 = clamp(x1 / sx);
-    x2 = clamp(x2 / sx);
-    y1 = clamp(y1 / sy);
-    y2 = clamp(y2 / sy);
-    const x = Math.min(x1, x2);
-    const y = Math.min(y1, y2);
-    const w = Math.abs(x2 - x1);
-    const h = Math.abs(y2 - y1);
+    const fx = (v) => clamp((v - photo.x) / photo.w);
+    const fy = (v) => clamp((v - photo.y) / photo.h);
+    const x1 = fx(Math.min(ax, bx));
+    const x2 = fx(Math.max(ax, bx));
+    const y1 = fy(Math.min(ay, by));
+    const y2 = fy(Math.max(ay, by));
+    const w = x2 - x1;
+    const h = y2 - y1;
     if (w < 0.01 || h < 0.01) return null;
-    return { x, y, w, h };
+    return { x: x1, y: y1, w, h };
   }
 
   /**
@@ -514,7 +556,7 @@ const AiDetector = (() => {
    * Returns [{ box, label, description, confidence }], label being a class name or "Other".
    */
   async function findItems(image, width, height, classNames, examples, connection) {
-    const photo = photoAsJpeg(image, width, height);
+    const photo = photoAsSquare(image, width, height);
     const request = buildRequest(
       photo.url,
       classNames,
@@ -524,7 +566,7 @@ const AiDetector = (() => {
     const list = readReply(await send(request, connection));
     const items = [];
     for (const found of list) {
-      const box = toBox(found, photo.width, photo.height);
+      const box = toBox(found, photo);
       if (!box) continue;
       const answer = String(found.label || "")
         .trim()
@@ -579,7 +621,7 @@ const AiDetector = (() => {
    ========================================================= */
 
 window.APP_CONFIG = {
-  aiServerUrl: "",
+  aiServerUrl: "https://groq-api.lyanaberawoh21.workers.dev",
   groqApiKey: "",
   aiModel: "qwen/qwen3.8-27b",
 
@@ -623,24 +665,24 @@ window.APP_CONFIG = {
     plastic: {
       one: "plastic",
       many: "plastic",
-      colour: "#1d8fe0",
+      colour: "#1f7fc4",
       ink: "#ffffff",
-      text: "#1d8fe0",
+      text: "#1f7fc4",
     },
-    can: { one: "can", many: "cans", colour: "#f0a202", ink: "#1d1300", text: "#b07400" },
-    paper: { one: "paper", many: "paper", colour: "#23824a", ink: "#ffffff", text: "#23824a" },
+    can: { one: "can", many: "cans", colour: "#e8a20c", ink: "#2a1d00", text: "#a86f00" },
+    paper: { one: "paper", many: "paper", colour: "#7b4425", ink: "#ffffff", text: "#8a4d2a" }, // bark brown, like cardboard
   };
-  const SPARE_COLOURS = ["#7b5cd6", "#0f8a8a", "#c2410c", "#5b6478"];
-  const UNSURE = { name: "Not sure", colour: "#e0115f", ink: "#ffffff", text: "#e0115f" };
+  const SPARE_COLOURS = ["#507b00", "#7b5cd6", "#0f8a8a", "#5b6478"];
+  const UNSURE = { name: "Not sure", colour: "#d1335b", ink: "#ffffff", text: "#d1335b" };
 
   /**
    * A class with one of these names in config.js means "no item here". It is never
    * counted and gets no total or button.
    */
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
-  const BACKGROUND = { name: "Table?", colour: "#8a94a6", ink: "#ffffff", text: "#5b6478" };
-  const OTHER_ITEM = { name: "Other", colour: "#5b6478", ink: "#ffffff", text: "#5b6478" }; // AI: not recyclable here
-  const APP_VERSION = "v12 · Groq AI"; // shown in the status pill, to check which code a phone loaded
+  const BACKGROUND = { name: "Table?", colour: "#8b9479", ink: "#ffffff", text: "#5b6a45" };
+  const OTHER_ITEM = { name: "Other", colour: "#5b6a45", ink: "#ffffff", text: "#5b6a45" }; // AI: not recyclable here
+  const APP_VERSION = "v17"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -664,6 +706,7 @@ window.APP_CONFIG = {
   const FILL = [235, 235, 235]; // padding where an item's cut-out goes past the photo's edge
   let items = []; // [{ box, scores, thumb, override }]
   let selected = -1; // index of the item being fixed
+  let othersOpen = false; // the grouped "Other" row in the list is expanded
   let drawingMode = false;
 
   function setStatus(text, kind = "") {
@@ -690,9 +733,9 @@ window.APP_CONFIG = {
   }
 
   function showReady() {
-    const names = classes.map((c) => c.name).join(" / ");
-    if (aiReady()) setStatus(`Ready · AI finds ${names} · ${APP_VERSION}`, "ok");
-    else setStatus(`Connect the AI to start (AI settings below) · ${APP_VERSION}`, "err");
+    if (aiReady()) setStatus("Ready", "ok");
+    else setStatus("Not connected", "err"); // no worker address or key in config.js
+    $("status").title = `Recycling counter ${APP_VERSION}`;
   }
 
   /* ---------- 3. Cutting out an item, deciding its label ---------- */
@@ -813,6 +856,7 @@ window.APP_CONFIG = {
     const tally = $("tally");
     tally.replaceChildren();
     for (const c of materials()) tally.append(makeTile(c.key, c, c.name));
+    tally.append(makeTile("other", OTHER_ITEM, OTHER_ITEM.name)); // everything that isn't a material, as one category
     tally.append(makeTile("unsure", UNSURE, UNSURE.name));
 
     // fix-an-item buttons go in front of Remove and Done
@@ -830,18 +874,24 @@ window.APP_CONFIG = {
     }
   }
 
-  /** Count decisions per class. Returns { counts: { plastic: 2, … }, unsure, total }. */
+  /** Count decisions per class. Returns { counts: { plastic: 2, … }, others, unsure, total }. */
   function tallyUp(decisions) {
     const counts = Object.fromEntries(materials().map((c) => [c.key, 0]));
+    let others = 0;
     let unsure = 0;
     let total = 0;
     for (const d of decisions) {
+      if (d.other) {
+        others++; // not plastic, can or paper: counted together as one category
+        total++;
+        continue;
+      }
       if (d.background) continue; // the table, not an item
       total++;
       if (d.cls) counts[d.cls.key]++;
       else unsure++;
     }
-    return { counts, unsure, total };
+    return { counts, others, unsure, total };
   }
 
   /** "2 plastic, 3 cans and 1 paper" */
@@ -853,21 +903,28 @@ window.APP_CONFIG = {
     return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
   }
 
-  function showTotals({ counts, unsure, total }) {
+  function showTotals({ counts, others, unsure, total }) {
     for (const c of materials()) $(`count-${c.key}`).textContent = counts[c.key];
-    if (classes.length) $("count-unsure").textContent = unsure;
+    if (classes.length) {
+      $("count-other").textContent = others;
+      $("count-unsure").textContent = unsure;
+    }
 
+    const recyclables = describeCounts(counts);
     $("summary").textContent = total
-      ? describeCounts(counts) || "Nothing certain"
+      ? recyclables || (others === total ? "No recyclables found" : "Nothing certain")
       : "No items found";
+    const notes = [];
+    if (others) notes.push(`${plural(others, "other item", "other items")}`);
+    if (unsure) notes.push(`${unsure} not sure, tap to fix`);
     $("summary-detail").textContent = total
-      ? `${plural(total, "item", "items")} found${unsure ? ` · ${unsure} not sure, tap to fix` : ""}.`
+      ? `${plural(total, "item", "items")} found${notes.length ? ` · ${notes.join(" · ")}` : ""}.`
       : "Spread the items out on a plain surface and try again, or add items by hand.";
-    showBreakdown(counts, unsure, total);
+    showBreakdown(counts, others, unsure, total);
   }
 
   /** The share of each category: a bar split by colour, and a key with counts and percentages. */
-  function showBreakdown(counts, unsure, total) {
+  function showBreakdown(counts, others, unsure, total) {
     $("breakdown").hidden = !total;
     $("export").hidden = !total;
     $("feedback").hidden = !items.length;
@@ -875,6 +932,7 @@ window.APP_CONFIG = {
     if (!total) return;
 
     const parts = materials().map((c) => ({ style: c, name: c.name, n: counts[c.key] }));
+    if (others) parts.push({ style: OTHER_ITEM, name: OTHER_ITEM.name, n: others });
     if (unsure) parts.push({ style: UNSURE, name: UNSURE.name, n: unsure });
 
     const bar = $("share-bar");
@@ -906,10 +964,12 @@ window.APP_CONFIG = {
 
   /** One row per item in the current photo: number, category, confidence, who decided. */
   function resultRows() {
+    const numbers = itemNumbers(items.map(decide));
     return items.map((item, index) => {
       const decision = decide(item);
       return {
-        number: index + 1,
+        number: numbers[index] ?? "",
+        description: item.aiDescription || "",
         category: nameOf(decision),
         guess: decision.cls ? "" : decision.guess ? decision.guess.name : "",
         confidence: decision.score == null ? "" : decision.score.toFixed(2),
@@ -924,7 +984,9 @@ window.APP_CONFIG = {
       $("summary-detail").textContent,
       "",
     ];
+    const otherRows = resultRows().filter((row) => row.category === OTHER_ITEM.name);
     for (const row of resultRows()) {
+      if (row.category === OTHER_ITEM.name) continue; // listed together below
       const pct = row.confidence ? ` (${Math.round(row.confidence * 100)}%)` : "";
       const note =
         row.decidedBy === "you"
@@ -933,6 +995,10 @@ window.APP_CONFIG = {
             ? `, leaning ${row.guess.toLowerCase()}`
             : "";
       lines.push(`${row.number}. ${row.category}${pct}${note}`);
+    }
+    if (otherRows.length) {
+      const what = otherRows.map((row) => row.description).filter(Boolean);
+      lines.push(`Other: ${otherRows.length}${what.length ? ` (${what.join(", ")})` : ""}`);
     }
     return lines.join("\n");
   }
@@ -948,11 +1014,26 @@ window.APP_CONFIG = {
 
   function downloadCsv() {
     const quote = (value) => `"${String(value).replace(/"/g, '""')}"`;
-    const header = ["item", "category", "best_guess_if_not_sure", "confidence", "decided_by"];
+    const header = [
+      "item",
+      "category",
+      "description",
+      "best_guess_if_not_sure",
+      "confidence",
+      "decided_by",
+    ];
     const lines = [header.join(",")];
-    for (const row of resultRows()) {
+    // recyclables first, then the "Other" items together
+    const rows = resultRows();
+    const ordered = [
+      ...rows.filter((r) => r.category !== OTHER_ITEM.name),
+      ...rows.filter((r) => r.category === OTHER_ITEM.name),
+    ];
+    for (const row of ordered) {
       lines.push(
-        [row.number, row.category, row.guess, row.confidence, row.decidedBy].map(quote).join(","),
+        [row.number, row.category, row.description, row.guess, row.confidence, row.decidedBy]
+          .map(quote)
+          .join(","),
       );
     }
     const blob = new Blob([lines.join("\r\n")], { type: "text/csv" });
@@ -1053,6 +1134,7 @@ window.APP_CONFIG = {
     closeEditor();
     setDrawingMode(false);
     items = [];
+    othersOpen = false;
     resetFeedback();
     renderPhoto();
 
@@ -1209,6 +1291,85 @@ window.APP_CONFIG = {
     item.thumb = thumb.toDataURL("image/jpeg", 0.8);
   }
 
+  /** Numbers for the items shown one by one; "Other" items get none, as they are grouped. */
+  function itemNumbers(decisions) {
+    let n = 0;
+    return decisions.map((d) => (d.other ? null : ++n));
+  }
+
+  /** One row of the item list. */
+  function itemRow(item, index, decision, number) {
+    const style = styleOf(decision);
+    const name = nameOf(decision);
+    const row = document.createElement("li");
+    if (index === selected) row.className = "selected";
+    const thumb = new Image();
+    thumb.src = item.thumb;
+    thumb.alt = "";
+    const middle = document.createElement("div");
+    const nameEl = document.createElement("div");
+    nameEl.className = "name";
+    paint(nameEl, style);
+    nameEl.textContent = number ? `${number}. ${name}` : name;
+    const source = document.createElement("div");
+    source.className = "source";
+    source.textContent = item.override
+      ? "Set by you"
+      : item.drawnByHand
+        ? "Added by you: tap to choose what it is"
+        : decision.other
+          ? `AI: ${item.aiDescription || "not plastic, can or paper"}`
+          : decision.cls
+            ? `AI${item.aiDescription ? `: ${item.aiDescription}` : ""}`
+            : `AI not sure${decision.guess ? `, leaning ${decision.guess.name.toLowerCase()}` : ""}`;
+    if (item.exampleId) source.textContent += " · saved as example";
+    middle.append(nameEl, source);
+    const score = document.createElement("div");
+    score.className = "score";
+    score.textContent = decision.score == null ? "–" : `${Math.round(decision.score * 100)}%`;
+    row.append(thumb, middle, score);
+    row.addEventListener("click", () => openEditor(index));
+    return row;
+  }
+
+  /** The "Other" items as ONE row (one category); tap it to show or hide them. */
+  function otherGroupRow(indexes) {
+    const row = document.createElement("li");
+    row.className = "group";
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    row.setAttribute("aria-expanded", String(othersOpen));
+    const thumb = new Image();
+    thumb.src = items[indexes[0]].thumb;
+    thumb.alt = "";
+    const middle = document.createElement("div");
+    const nameEl = document.createElement("div");
+    nameEl.className = "name";
+    paint(nameEl, OTHER_ITEM);
+    nameEl.textContent = `${OTHER_ITEM.name} · ${plural(indexes.length, "item", "items")}`;
+    const source = document.createElement("div");
+    source.className = "source";
+    const what = [...new Set(indexes.map((i) => items[i].aiDescription).filter(Boolean))];
+    source.textContent = `${what.length ? `${what.slice(0, 4).join(", ")}${what.length > 4 ? "…" : ""} · ` : ""}not plastic, can or paper`;
+    middle.append(nameEl, source);
+    const toggle = document.createElement("div");
+    toggle.className = "score";
+    toggle.textContent = othersOpen ? "Hide ▴" : "Show ▾";
+    row.append(thumb, middle, toggle);
+    const flip = () => {
+      othersOpen = !othersOpen;
+      renderPhoto();
+    };
+    row.addEventListener("click", flip);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        flip();
+      }
+    });
+    return row;
+  }
+
   /** Draw the boxes on the photo and fill in the list and totals. */
   function renderPhoto() {
     const overlay = $("photo-overlay");
@@ -1216,6 +1377,8 @@ window.APP_CONFIG = {
     const list = $("item-list");
     list.innerHTML = "";
     const decisions = items.map(decide);
+    const numbers = itemNumbers(decisions);
+    const otherIndexes = [];
 
     items.forEach((item, index) => {
       const decision = decisions[index];
@@ -1236,9 +1399,10 @@ window.APP_CONFIG = {
         width: `${item.box.w * 100}%`,
         height: `${item.box.h * 100}%`,
       });
-      box.setAttribute("aria-label", `Item ${index + 1}: ${name}`);
+      const number = numbers[index];
+      box.setAttribute("aria-label", number ? `Item ${number}: ${name}` : `${name} item`);
       const tag = document.createElement("span");
-      tag.textContent = `${index + 1} ${name}`;
+      tag.textContent = number ? `${number} ${name}` : name;
       box.append(tag);
       box.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -1246,37 +1410,20 @@ window.APP_CONFIG = {
       });
       overlay.append(box);
 
-      // row in the list
-      const row = document.createElement("li");
-      if (index === selected) row.className = "selected";
-      const thumb = new Image();
-      thumb.src = item.thumb;
-      thumb.alt = "";
-      const middle = document.createElement("div");
-      const nameEl = document.createElement("div");
-      nameEl.className = "name";
-      paint(nameEl, style);
-      nameEl.textContent = `${index + 1}. ${name}`;
-      const source = document.createElement("div");
-      source.className = "source";
-      source.textContent = item.override
-        ? "Set by you"
-        : item.drawnByHand
-          ? "Added by you: tap to choose what it is"
-          : decision.other
-            ? `AI: ${item.aiDescription || "not plastic, can or paper"} (not counted)`
-            : decision.cls
-              ? `AI${item.aiDescription ? `: ${item.aiDescription}` : ""}`
-              : `AI not sure${decision.guess ? `, leaning ${decision.guess.name.toLowerCase()}` : ""}`;
-      if (item.exampleId) source.textContent += " · saved as example";
-      middle.append(nameEl, source);
-      const score = document.createElement("div");
-      score.className = "score";
-      score.textContent = decision.score == null ? "–" : `${Math.round(decision.score * 100)}%`;
-      row.append(thumb, middle, score);
-      row.addEventListener("click", () => openEditor(index));
-      list.append(row);
+      // the list: recyclables one by one, "Other" items grouped below
+      if (decision.other) otherIndexes.push(index);
+      else list.append(itemRow(item, index, decision, number));
     });
+    if (otherIndexes.length) {
+      list.append(otherGroupRow(otherIndexes));
+      if (othersOpen || otherIndexes.includes(selected)) {
+        for (const index of otherIndexes) {
+          const row = itemRow(items[index], index, decisions[index], null);
+          row.classList.add("sub");
+          list.append(row);
+        }
+      }
+    }
 
     showTotals(tallyUp(decisions));
   }
@@ -1286,7 +1433,8 @@ window.APP_CONFIG = {
   function openEditor(index) {
     selected = index;
     const item = items[index];
-    $("editor-title").textContent = `Item ${index + 1}`;
+    const number = itemNumbers(items.map(decide)).at(index);
+    $("editor-title").textContent = number ? `Item ${number}` : "Other item";
     $("editor-scores").textContent = item.drawnByHand
       ? "What is it?"
       : item.aiDescription
@@ -1420,6 +1568,20 @@ window.APP_CONFIG = {
   $("btn-rescan").addEventListener("click", scanPhoto);
   $("btn-copy").addEventListener("click", copySummary);
   $("btn-confirm").addEventListener("click", confirmItems);
+
+  // "How to use": remember if it was folded away, so returning users see the app first
+  try {
+    if (localStorage.getItem("recycling-howto") === "closed") $("how-to").open = false;
+  } catch (error) {
+    // storage not available: it simply starts open
+  }
+  $("how-to").addEventListener("toggle", () => {
+    try {
+      localStorage.setItem("recycling-howto", $("how-to").open ? "open" : "closed");
+    } catch (error) {
+      // fine
+    }
+  });
   $("btn-ai-save").addEventListener("click", () => {
     saveAiSettings();
     if (photo) scanPhoto();
@@ -1496,6 +1658,7 @@ window.APP_CONFIG = {
   });
 
   // go!
+  console.info(`Recycling counter ${APP_VERSION}`);
   init();
 })();
 

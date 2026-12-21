@@ -49,7 +49,7 @@
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8b9479", ink: "#ffffff", text: "#5b6a45" };
   const OTHER_ITEM = { name: "Other", colour: "#5b6a45", ink: "#ffffff", text: "#5b6a45" }; // AI: not recyclable here
-  const APP_VERSION = "v16"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
+  const APP_VERSION = "v17"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -73,6 +73,7 @@
   const FILL = [235, 235, 235]; // padding where an item's cut-out goes past the photo's edge
   let items = []; // [{ box, scores, thumb, override }]
   let selected = -1; // index of the item being fixed
+  let othersOpen = false; // the grouped "Other" row in the list is expanded
   let drawingMode = false;
 
   function setStatus(text, kind = "") {
@@ -222,6 +223,7 @@
     const tally = $("tally");
     tally.replaceChildren();
     for (const c of materials()) tally.append(makeTile(c.key, c, c.name));
+    tally.append(makeTile("other", OTHER_ITEM, OTHER_ITEM.name)); // everything that isn't a material, as one category
     tally.append(makeTile("unsure", UNSURE, UNSURE.name));
 
     // fix-an-item buttons go in front of Remove and Done
@@ -239,18 +241,24 @@
     }
   }
 
-  /** Count decisions per class. Returns { counts: { plastic: 2, … }, unsure, total }. */
+  /** Count decisions per class. Returns { counts: { plastic: 2, … }, others, unsure, total }. */
   function tallyUp(decisions) {
     const counts = Object.fromEntries(materials().map((c) => [c.key, 0]));
+    let others = 0;
     let unsure = 0;
     let total = 0;
     for (const d of decisions) {
+      if (d.other) {
+        others++; // not plastic, can or paper: counted together as one category
+        total++;
+        continue;
+      }
       if (d.background) continue; // the table, not an item
       total++;
       if (d.cls) counts[d.cls.key]++;
       else unsure++;
     }
-    return { counts, unsure, total };
+    return { counts, others, unsure, total };
   }
 
   /** "2 plastic, 3 cans and 1 paper" */
@@ -262,21 +270,28 @@
     return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
   }
 
-  function showTotals({ counts, unsure, total }) {
+  function showTotals({ counts, others, unsure, total }) {
     for (const c of materials()) $(`count-${c.key}`).textContent = counts[c.key];
-    if (classes.length) $("count-unsure").textContent = unsure;
+    if (classes.length) {
+      $("count-other").textContent = others;
+      $("count-unsure").textContent = unsure;
+    }
 
+    const recyclables = describeCounts(counts);
     $("summary").textContent = total
-      ? describeCounts(counts) || "Nothing certain"
+      ? recyclables || (others === total ? "No recyclables found" : "Nothing certain")
       : "No items found";
+    const notes = [];
+    if (others) notes.push(`${plural(others, "other item", "other items")}`);
+    if (unsure) notes.push(`${unsure} not sure, tap to fix`);
     $("summary-detail").textContent = total
-      ? `${plural(total, "item", "items")} found${unsure ? ` · ${unsure} not sure, tap to fix` : ""}.`
+      ? `${plural(total, "item", "items")} found${notes.length ? ` · ${notes.join(" · ")}` : ""}.`
       : "Spread the items out on a plain surface and try again, or add items by hand.";
-    showBreakdown(counts, unsure, total);
+    showBreakdown(counts, others, unsure, total);
   }
 
   /** The share of each category: a bar split by colour, and a key with counts and percentages. */
-  function showBreakdown(counts, unsure, total) {
+  function showBreakdown(counts, others, unsure, total) {
     $("breakdown").hidden = !total;
     $("export").hidden = !total;
     $("feedback").hidden = !items.length;
@@ -284,6 +299,7 @@
     if (!total) return;
 
     const parts = materials().map((c) => ({ style: c, name: c.name, n: counts[c.key] }));
+    if (others) parts.push({ style: OTHER_ITEM, name: OTHER_ITEM.name, n: others });
     if (unsure) parts.push({ style: UNSURE, name: UNSURE.name, n: unsure });
 
     const bar = $("share-bar");
@@ -315,10 +331,12 @@
 
   /** One row per item in the current photo: number, category, confidence, who decided. */
   function resultRows() {
+    const numbers = itemNumbers(items.map(decide));
     return items.map((item, index) => {
       const decision = decide(item);
       return {
-        number: index + 1,
+        number: numbers[index] ?? "",
+        description: item.aiDescription || "",
         category: nameOf(decision),
         guess: decision.cls ? "" : decision.guess ? decision.guess.name : "",
         confidence: decision.score == null ? "" : decision.score.toFixed(2),
@@ -333,7 +351,9 @@
       $("summary-detail").textContent,
       "",
     ];
+    const otherRows = resultRows().filter((row) => row.category === OTHER_ITEM.name);
     for (const row of resultRows()) {
+      if (row.category === OTHER_ITEM.name) continue; // listed together below
       const pct = row.confidence ? ` (${Math.round(row.confidence * 100)}%)` : "";
       const note =
         row.decidedBy === "you"
@@ -342,6 +362,10 @@
             ? `, leaning ${row.guess.toLowerCase()}`
             : "";
       lines.push(`${row.number}. ${row.category}${pct}${note}`);
+    }
+    if (otherRows.length) {
+      const what = otherRows.map((row) => row.description).filter(Boolean);
+      lines.push(`Other: ${otherRows.length}${what.length ? ` (${what.join(", ")})` : ""}`);
     }
     return lines.join("\n");
   }
@@ -357,11 +381,26 @@
 
   function downloadCsv() {
     const quote = (value) => `"${String(value).replace(/"/g, '""')}"`;
-    const header = ["item", "category", "best_guess_if_not_sure", "confidence", "decided_by"];
+    const header = [
+      "item",
+      "category",
+      "description",
+      "best_guess_if_not_sure",
+      "confidence",
+      "decided_by",
+    ];
     const lines = [header.join(",")];
-    for (const row of resultRows()) {
+    // recyclables first, then the "Other" items together
+    const rows = resultRows();
+    const ordered = [
+      ...rows.filter((r) => r.category !== OTHER_ITEM.name),
+      ...rows.filter((r) => r.category === OTHER_ITEM.name),
+    ];
+    for (const row of ordered) {
       lines.push(
-        [row.number, row.category, row.guess, row.confidence, row.decidedBy].map(quote).join(","),
+        [row.number, row.category, row.description, row.guess, row.confidence, row.decidedBy]
+          .map(quote)
+          .join(","),
       );
     }
     const blob = new Blob([lines.join("\r\n")], { type: "text/csv" });
@@ -462,6 +501,7 @@
     closeEditor();
     setDrawingMode(false);
     items = [];
+    othersOpen = false;
     resetFeedback();
     renderPhoto();
 
@@ -618,6 +658,85 @@
     item.thumb = thumb.toDataURL("image/jpeg", 0.8);
   }
 
+  /** Numbers for the items shown one by one; "Other" items get none, as they are grouped. */
+  function itemNumbers(decisions) {
+    let n = 0;
+    return decisions.map((d) => (d.other ? null : ++n));
+  }
+
+  /** One row of the item list. */
+  function itemRow(item, index, decision, number) {
+    const style = styleOf(decision);
+    const name = nameOf(decision);
+    const row = document.createElement("li");
+    if (index === selected) row.className = "selected";
+    const thumb = new Image();
+    thumb.src = item.thumb;
+    thumb.alt = "";
+    const middle = document.createElement("div");
+    const nameEl = document.createElement("div");
+    nameEl.className = "name";
+    paint(nameEl, style);
+    nameEl.textContent = number ? `${number}. ${name}` : name;
+    const source = document.createElement("div");
+    source.className = "source";
+    source.textContent = item.override
+      ? "Set by you"
+      : item.drawnByHand
+        ? "Added by you: tap to choose what it is"
+        : decision.other
+          ? `AI: ${item.aiDescription || "not plastic, can or paper"}`
+          : decision.cls
+            ? `AI${item.aiDescription ? `: ${item.aiDescription}` : ""}`
+            : `AI not sure${decision.guess ? `, leaning ${decision.guess.name.toLowerCase()}` : ""}`;
+    if (item.exampleId) source.textContent += " · saved as example";
+    middle.append(nameEl, source);
+    const score = document.createElement("div");
+    score.className = "score";
+    score.textContent = decision.score == null ? "–" : `${Math.round(decision.score * 100)}%`;
+    row.append(thumb, middle, score);
+    row.addEventListener("click", () => openEditor(index));
+    return row;
+  }
+
+  /** The "Other" items as ONE row (one category); tap it to show or hide them. */
+  function otherGroupRow(indexes) {
+    const row = document.createElement("li");
+    row.className = "group";
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    row.setAttribute("aria-expanded", String(othersOpen));
+    const thumb = new Image();
+    thumb.src = items[indexes[0]].thumb;
+    thumb.alt = "";
+    const middle = document.createElement("div");
+    const nameEl = document.createElement("div");
+    nameEl.className = "name";
+    paint(nameEl, OTHER_ITEM);
+    nameEl.textContent = `${OTHER_ITEM.name} · ${plural(indexes.length, "item", "items")}`;
+    const source = document.createElement("div");
+    source.className = "source";
+    const what = [...new Set(indexes.map((i) => items[i].aiDescription).filter(Boolean))];
+    source.textContent = `${what.length ? `${what.slice(0, 4).join(", ")}${what.length > 4 ? "…" : ""} · ` : ""}not plastic, can or paper`;
+    middle.append(nameEl, source);
+    const toggle = document.createElement("div");
+    toggle.className = "score";
+    toggle.textContent = othersOpen ? "Hide ▴" : "Show ▾";
+    row.append(thumb, middle, toggle);
+    const flip = () => {
+      othersOpen = !othersOpen;
+      renderPhoto();
+    };
+    row.addEventListener("click", flip);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        flip();
+      }
+    });
+    return row;
+  }
+
   /** Draw the boxes on the photo and fill in the list and totals. */
   function renderPhoto() {
     const overlay = $("photo-overlay");
@@ -625,6 +744,8 @@
     const list = $("item-list");
     list.innerHTML = "";
     const decisions = items.map(decide);
+    const numbers = itemNumbers(decisions);
+    const otherIndexes = [];
 
     items.forEach((item, index) => {
       const decision = decisions[index];
@@ -645,9 +766,10 @@
         width: `${item.box.w * 100}%`,
         height: `${item.box.h * 100}%`,
       });
-      box.setAttribute("aria-label", `Item ${index + 1}: ${name}`);
+      const number = numbers[index];
+      box.setAttribute("aria-label", number ? `Item ${number}: ${name}` : `${name} item`);
       const tag = document.createElement("span");
-      tag.textContent = `${index + 1} ${name}`;
+      tag.textContent = number ? `${number} ${name}` : name;
       box.append(tag);
       box.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -655,37 +777,20 @@
       });
       overlay.append(box);
 
-      // row in the list
-      const row = document.createElement("li");
-      if (index === selected) row.className = "selected";
-      const thumb = new Image();
-      thumb.src = item.thumb;
-      thumb.alt = "";
-      const middle = document.createElement("div");
-      const nameEl = document.createElement("div");
-      nameEl.className = "name";
-      paint(nameEl, style);
-      nameEl.textContent = `${index + 1}. ${name}`;
-      const source = document.createElement("div");
-      source.className = "source";
-      source.textContent = item.override
-        ? "Set by you"
-        : item.drawnByHand
-          ? "Added by you: tap to choose what it is"
-          : decision.other
-            ? `AI: ${item.aiDescription || "not plastic, can or paper"} (not counted)`
-            : decision.cls
-              ? `AI${item.aiDescription ? `: ${item.aiDescription}` : ""}`
-              : `AI not sure${decision.guess ? `, leaning ${decision.guess.name.toLowerCase()}` : ""}`;
-      if (item.exampleId) source.textContent += " · saved as example";
-      middle.append(nameEl, source);
-      const score = document.createElement("div");
-      score.className = "score";
-      score.textContent = decision.score == null ? "–" : `${Math.round(decision.score * 100)}%`;
-      row.append(thumb, middle, score);
-      row.addEventListener("click", () => openEditor(index));
-      list.append(row);
+      // the list: recyclables one by one, "Other" items grouped below
+      if (decision.other) otherIndexes.push(index);
+      else list.append(itemRow(item, index, decision, number));
     });
+    if (otherIndexes.length) {
+      list.append(otherGroupRow(otherIndexes));
+      if (othersOpen || otherIndexes.includes(selected)) {
+        for (const index of otherIndexes) {
+          const row = itemRow(items[index], index, decisions[index], null);
+          row.classList.add("sub");
+          list.append(row);
+        }
+      }
+    }
 
     showTotals(tallyUp(decisions));
   }
@@ -695,7 +800,8 @@
   function openEditor(index) {
     selected = index;
     const item = items[index];
-    $("editor-title").textContent = `Item ${index + 1}`;
+    const number = itemNumbers(items.map(decide)).at(index);
+    $("editor-title").textContent = number ? `Item ${number}` : "Other item";
     $("editor-scores").textContent = item.drawnByHand
       ? "What is it?"
       : item.aiDescription

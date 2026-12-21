@@ -462,12 +462,15 @@ button:focus-visible,
 
 .tally {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); /* one tile per class + Not sure */
-  gap: 10px;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(52px, 1fr)
+  ); /* one tile per class + Other + Not sure */
+  gap: 8px;
 }
 .tally div {
   border-radius: 14px;
-  padding: 12px;
+  padding: 12px 10px;
   color: var(--c-ink, #fff);
   background: var(--c, var(--unsure));
 }
@@ -621,6 +624,13 @@ button:focus-visible,
 #item-list .source {
   font-size: 13px;
   color: var(--muted);
+}
+/* "Other" items: one grouped row, and the items under it when shown */
+#item-list li.group {
+  border-style: dashed;
+}
+#item-list li.sub {
+  margin-left: 24px;
 }
 #item-list .score {
   font-variant-numeric: tabular-nums;
