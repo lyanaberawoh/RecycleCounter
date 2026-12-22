@@ -49,7 +49,7 @@
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8b9479", ink: "#ffffff", text: "#5b6a45" };
   const OTHER_ITEM = { name: "Other", colour: "#5b6a45", ink: "#ffffff", text: "#5b6a45" }; // AI: not recyclable here
-  const APP_VERSION = "v17"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
+  const APP_VERSION = "v18"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -325,6 +325,19 @@
       key.append(row);
     }
     bar.setAttribute("aria-label", parts.map((p) => `${p.name} ${p.n} of ${total}`).join(", "));
+
+    // what kind of plastic, can and paper, and plastic bottle sizes
+    const detail = $("type-detail");
+    detail.replaceChildren();
+    for (const line of typeLines(items.map(decide))) {
+      const row = document.createElement("li");
+      const name = document.createElement("b");
+      paint(name, line.cls);
+      name.textContent = `${line.cls.name}: `;
+      row.append(name, line.text);
+      detail.append(row);
+    }
+    detail.hidden = !detail.children.length;
   }
 
   /* ---------- Taking the results away: Copy summary / Download CSV ---------- */
@@ -337,6 +350,8 @@
       return {
         number: numbers[index] ?? "",
         description: item.aiDescription || "",
+        type: detailOf(item).type,
+        size: detailOf(item).size,
         category: nameOf(decision),
         guess: decision.cls ? "" : decision.guess ? decision.guess.name : "",
         confidence: decision.score == null ? "" : decision.score.toFixed(2),
@@ -349,6 +364,7 @@
     const lines = [
       `Recycling count: ${$("summary").textContent}`,
       $("summary-detail").textContent,
+      ...typeLines(items.map(decide)).map((l) => `${l.cls.name}: ${l.text}`),
       "",
     ];
     const otherRows = resultRows().filter((row) => row.category === OTHER_ITEM.name);
@@ -361,7 +377,8 @@
           : row.guess
             ? `, leaning ${row.guess.toLowerCase()}`
             : "";
-      lines.push(`${row.number}. ${row.category}${pct}${note}`);
+      const kind = [row.type, row.size && `about ${row.size}`].filter(Boolean).join(", ");
+      lines.push(`${row.number}. ${row.category}${kind ? ` (${kind})` : ""}${pct}${note}`);
     }
     if (otherRows.length) {
       const what = otherRows.map((row) => row.description).filter(Boolean);
@@ -384,6 +401,8 @@
     const header = [
       "item",
       "category",
+      "type",
+      "bottle_size",
       "description",
       "best_guess_if_not_sure",
       "confidence",
@@ -398,7 +417,16 @@
     ];
     for (const row of ordered) {
       lines.push(
-        [row.number, row.category, row.description, row.guess, row.confidence, row.decidedBy]
+        [
+          row.number,
+          row.category,
+          row.type,
+          row.size,
+          row.description,
+          row.guess,
+          row.confidence,
+          row.decidedBy,
+        ]
           .map(quote)
           .join(","),
       );
@@ -551,7 +579,52 @@
       aiOther: k < 0,
       aiConfidence: found.confidence,
       aiDescription: found.description,
+      aiLabel: found.label,
+      aiType: found.type, // e.g. "PET #1", "Aluminium", "Cardboard"
+      aiSize: found.size, // plastic bottles only, e.g. "500 ml"
     };
+  }
+
+  /** The AI's type and bottle size, while they still fit the item's category (not after a relabel). */
+  function detailOf(item) {
+    if (item.override && item.override !== String(item.aiLabel || "").toLowerCase())
+      return { type: "", size: "" };
+    return { type: item.aiType || "", size: item.aiSize || "" };
+  }
+
+  /** "PET #1 · clear water bottle · about 500 ml" */
+  function aiWords(item) {
+    const { type, size } = detailOf(item);
+    return [type, item.aiDescription, size && `about ${size}`].filter(Boolean).join(" · ");
+  }
+
+  /**
+   * One line per material with a breakdown by type, e.g.
+   * "Plastic: 3 PET #1 (2 × 500 ml, 1 × 1–1.5 L) · 1 HDPE #2"
+   */
+  function typeLines(decisions) {
+    const lines = [];
+    for (const c of materials()) {
+      const kinds = new Map();
+      items.forEach((item, i) => {
+        if (decisions[i].cls !== c) return;
+        const { type, size } = detailOf(item);
+        const kind = type || "kind not given";
+        if (!kinds.has(kind)) kinds.set(kind, { n: 0, sizes: new Map() });
+        const entry = kinds.get(kind);
+        entry.n++;
+        if (size) entry.sizes.set(size, (entry.sizes.get(size) || 0) + 1);
+      });
+      if (!kinds.size || (kinds.size === 1 && kinds.has("type not given"))) continue;
+      const parts = [...kinds].map(([kind, { n, sizes }]) => {
+        const sized = (AiDetector.SIZES || [])
+          .filter((x) => sizes.has(x))
+          .map((x) => `${sizes.get(x)} × ${x}`);
+        return `${n} ${kind}${sized.length ? ` (${sized.join(", ")})` : ""}`;
+      });
+      lines.push({ cls: c, text: parts.join(" · ") });
+    }
+    return lines;
   }
 
   /**
@@ -685,9 +758,9 @@
       : item.drawnByHand
         ? "Added by you: tap to choose what it is"
         : decision.other
-          ? `AI: ${item.aiDescription || "not plastic, can or paper"}`
+          ? `AI: ${item.aiDescription || "not on the recycling list"}`
           : decision.cls
-            ? `AI${item.aiDescription ? `: ${item.aiDescription}` : ""}`
+            ? `AI${aiWords(item) ? `: ${aiWords(item)}` : ""}`
             : `AI not sure${decision.guess ? `, leaning ${decision.guess.name.toLowerCase()}` : ""}`;
     if (item.exampleId) source.textContent += " · saved as example";
     middle.append(nameEl, source);
@@ -717,7 +790,7 @@
     const source = document.createElement("div");
     source.className = "source";
     const what = [...new Set(indexes.map((i) => items[i].aiDescription).filter(Boolean))];
-    source.textContent = `${what.length ? `${what.slice(0, 4).join(", ")}${what.length > 4 ? "…" : ""} · ` : ""}not plastic, can or paper`;
+    source.textContent = `${what.length ? `${what.slice(0, 4).join(", ")}${what.length > 4 ? "…" : ""} · ` : ""}not on the recycling list`;
     middle.append(nameEl, source);
     const toggle = document.createElement("div");
     toggle.className = "score";
@@ -804,8 +877,8 @@
     $("editor-title").textContent = number ? `Item ${number}` : "Other item";
     $("editor-scores").textContent = item.drawnByHand
       ? "What is it?"
-      : item.aiDescription
-        ? `AI saw: ${item.aiDescription}`
+      : aiWords(item)
+        ? `AI saw: ${aiWords(item)}`
         : "";
     $("editor").hidden = false;
     renderPhoto();

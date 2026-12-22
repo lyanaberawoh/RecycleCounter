@@ -500,6 +500,19 @@ button:focus-visible,
   height: 100%;
   background: var(--c);
 }
+/* kinds of plastic, can and paper, and plastic bottle sizes */
+.type-detail {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.type-detail b {
+  color: var(--c-text);
+}
 .share-key {
   list-style: none;
   padding: 0;

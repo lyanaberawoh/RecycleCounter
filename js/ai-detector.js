@@ -31,7 +31,7 @@ const AiDetector = (() => {
   // about 2,000 and the answer up to OUTPUT_TOKENS). The model takes at most 3 pictures,
   // so MAX_EXAMPLES can go up to 2 on a paid plan.
   const MAX_EXAMPLES = 1;
-  const OUTPUT_TOKENS = 1200; // room for the answer: about 30 items
+  const OUTPUT_TOKENS = 1200; // room for the answer: about 25 items with type and size
   const OTHER = "Other";
 
   /**
@@ -55,6 +55,15 @@ const AiDetector = (() => {
     return { url: canvas.toDataURL("image/jpeg", 0.85), x, y, w, h };
   }
 
+  /** What each category may contain, and the detail ("type") the AI gives for it. */
+  const TYPES = {
+    plastic: ["PET #1", "HDPE #2"],
+    can: ["Aluminium"],
+    paper: ["Office paper", "Print & packaging", "Cardboard"],
+  };
+  /** Bottle sizes the AI picks from (plastic water and drink bottles only). */
+  const SIZES = ["330–355 ml", "500 ml", "600–750 ml", "1–1.5 L"];
+
   /** The instructions for the AI. */
   function instructions(classNames) {
     return [
@@ -62,23 +71,66 @@ const AiDetector = (() => {
       "Find EVERY separate physical item in the LAST picture and draw a tight box around each one.",
       "Each item gets its own box, even when items touch or overlap.",
       "Do not box shadows, reflections, patches of sunlight, marks or patterns on the table, or the table itself.",
-      `Label each item with exactly one of: ${classNames.join(", ")}, or ${OTHER} if it is none of these.`,
-      "Plastic: plastic bottles, cups, containers, bags and wrappers.",
-      "Can: metal drink or food cans, including crushed ones.",
-      "Paper: paper, cardboard, cartons made of card, newspaper, paper cups.",
-      `${OTHER}: anything else (glass, food, cloth, electronics, people, hands).`,
+      `Label each item with exactly one of: ${classNames.join(", ")}, or ${OTHER}. Be strict: only the items listed below count as recyclable; everything else is ${OTHER}.`,
+      "Plastic: ONLY these two kinds.",
+      "  PET #1: clear water bottles, soft drink bottles, juice bottles, mouthwash bottles, clear food containers.",
+      "  HDPE #2: shampoo, conditioner and detergent bottles, milk jugs, jerrycans, sturdy buckets.",
+      `  Every other plastic is ${OTHER}: bags, wrappers, films, cups, straws, cutlery, foam boxes, black or coloured food trays, toys.`,
+      `Can: ONLY aluminium drink cans (soft drinks, beer, energy drinks, sparkling water), including crushed ones. Steel or tin food cans, biscuit tins, aerosol cans and other metal are ${OTHER}.`,
+      "Paper: ONLY recyclable paper and card.",
+      "  Office paper: printer paper, notebooks, envelopes (plastic-window envelopes too), flyers, catalogs.",
+      "  Print & packaging: newspapers, magazines, kraft paper, paper grocery or gift bags without foil or glitter.",
+      "  Cardboard: flattened shipping boxes, cereal boxes, tissue boxes, paper tubes.",
+      `  Paper with foil, glitter or wax, paper cups, tissues, napkins and greasy or food-stained paper are ${OTHER}.`,
+      `${OTHER}: anything not listed above (glass, food, cloth, electronics, other plastics and metals, people, hands).`,
+      'type: the kind within the label. Plastic: "PET #1" or "HDPE #2". Can: "Aluminium".',
+      `Paper: \"Office paper\", \"Print & packaging\" or \"Cardboard\". ${OTHER}: \"\".`,
+      `size: ONLY for plastic water or drink bottles, the closest of ${SIZES.map((x) => `\"${x}\"`).join(", ")}.`,
+      'Judge it from the bottle\'s shape and its size next to the other items. Use "" for anything that is not such a bottle, or if you cannot tell.',
       "The photo is exactly 1000 x 1000 pixels. Grey bars at the edges are padding: never box them.",
       "bbox_2d is [x_min, y_min, x_max, y_max] in pixels of this 1000 x 1000 photo",
       "(0,0 is the top-left corner, 1000,1000 the bottom-right corner). x goes left to right, y top to bottom.",
       "Each box must tightly cover only its own item.",
       "confidence is how sure you are of the label, from 0 to 1.",
-      "description is 2 to 4 words, e.g. 'crushed drink can' or 'clear water bottle'.",
+      "description is 2 to 4 words, e.g. 'clear water bottle' or 'crushed soda can'.",
       "Earlier pictures, if any, are single items checked by people: when an item in the photo",
       "looks like one of them, use that example's label.",
       "Reply with JSON only, in exactly this shape:",
-      '{"items":[{"bbox_2d":[x_min,y_min,x_max,y_max],"label":"...","description":"...","confidence":0.9}]}',
-      'Return at most 30 items. If there are no items, reply {"items":[]}.',
+      '{"items":[{"bbox_2d":[x_min,y_min,x_max,y_max],"label":"...","type":"...","size":"...","description":"...","confidence":0.9}]}',
+      'Return at most 25 items. If there are no items, reply {"items":[]}.',
     ].join("\n");
+  }
+
+  /** The AI's "type", kept only if it is one of the allowed kinds for that label. */
+  function readType(label, value) {
+    const allowed = TYPES[String(label).toLowerCase()] || [];
+    const wanted = String(value || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+    return (
+      allowed.find(
+        (t) => t.toLowerCase() === wanted || wanted.startsWith(t.toLowerCase().split(" ")[0]),
+      ) || ""
+    );
+  }
+
+  /** The AI's bottle size, matched to one of SIZES by its numbers ("500ml", "1.5 L" and so on). */
+  function readSize(value) {
+    const text = String(value || "")
+      .toLowerCase()
+      .replace(/\s+/g, "");
+    if (!text) return "";
+    const exact = SIZES.find((x) => x.toLowerCase().replace(/\s+/g, "") === text);
+    if (exact) return exact;
+    const n = parseFloat(text.replace(",", "."));
+    if (!Number.isFinite(n)) return "";
+    const ml = /l$|litre|liter/.test(text) && !/ml/.test(text) ? n * 1000 : n;
+    if (ml >= 300 && ml < 420) return SIZES.at(0);
+    if (ml >= 420 && ml < 560) return SIZES.at(1);
+    if (ml >= 560 && ml < 850) return SIZES.at(2);
+    if (ml >= 850 && ml <= 1600) return SIZES.at(3);
+    return "";
   }
 
   /** The request body: examples first, then the photo. */
@@ -255,11 +307,25 @@ const AiDetector = (() => {
       const answer = String(found.label || "")
         .trim()
         .toLowerCase();
-      const label = classNames.find((name) => name.toLowerCase() === answer);
+      let label = classNames.find((name) => name.toLowerCase() === answer);
+      // the rules say only PET #1 / HDPE #2 plastic and aluminium cans count: if the AI names
+      // another kind anyway, follow the rules and make it Other
+      const said = String(found.type || "").toLowerCase();
+      if (
+        label &&
+        label.toLowerCase() === "plastic" &&
+        /#\s*[3-7]|\b(pp|ps|pvc|v|ldpe|polypropylene|polystyrene|styrofoam|foam|other)\b/.test(said)
+      )
+        label = undefined;
+      if (label && label.toLowerCase() === "can" && /\b(steel|tin|iron)\b/.test(said))
+        label = undefined;
       const confidence = Number(found.confidence);
+      const type = label ? readType(label, found.type) : "";
       items.push({
         box,
         label: label || OTHER,
+        type,
+        size: label && label.toLowerCase() === "plastic" ? readSize(found.size) : "",
         description: String(found.description || "").slice(0, 60),
         confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0.5,
       });
@@ -273,5 +339,5 @@ const AiDetector = (() => {
     return items;
   }
 
-  return { findItems, OTHER, MAX_EXAMPLES };
+  return { findItems, OTHER, MAX_EXAMPLES, TYPES, SIZES };
 })();

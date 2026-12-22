@@ -13,8 +13,9 @@
       <div class="wrap">
         <h1>Recycling counter</h1>
         <p>
-          Snap a photo of your recyclables and the app will count the plastic, cans and paper for
-          you. Each item is found and sorted by AI, so you'll need an internet connection.
+          Snap a photo of your recyclables and the app will count the plastic (PET #1 and HDPE #2),
+          aluminium cans and recyclable paper for you, with bottle sizes. Each item is found and
+          sorted by AI, so you'll need an internet connection.
         </p>
         <div id="status" role="status"><i></i><span>Connecting</span></div>
 
@@ -138,6 +139,7 @@
           <div id="breakdown" hidden>
             <div class="share-bar" id="share-bar" role="img"></div>
             <ul class="share-key" id="share-key"></ul>
+            <ul class="type-detail" id="type-detail" hidden></ul>
           </div>
 
           <!-- Ask the user to check the result: confirmed and corrected items become examples -->
@@ -347,7 +349,7 @@ const AiDetector = (() => {
   // about 2,000 and the answer up to OUTPUT_TOKENS). The model takes at most 3 pictures,
   // so MAX_EXAMPLES can go up to 2 on a paid plan.
   const MAX_EXAMPLES = 1;
-  const OUTPUT_TOKENS = 1200; // room for the answer: about 30 items
+  const OUTPUT_TOKENS = 1200; // room for the answer: about 25 items with type and size
   const OTHER = "Other";
 
   /**
@@ -371,6 +373,15 @@ const AiDetector = (() => {
     return { url: canvas.toDataURL("image/jpeg", 0.85), x, y, w, h };
   }
 
+  /** What each category may contain, and the detail ("type") the AI gives for it. */
+  const TYPES = {
+    plastic: ["PET #1", "HDPE #2"],
+    can: ["Aluminium"],
+    paper: ["Office paper", "Print & packaging", "Cardboard"],
+  };
+  /** Bottle sizes the AI picks from (plastic water and drink bottles only). */
+  const SIZES = ["330–355 ml", "500 ml", "600–750 ml", "1–1.5 L"];
+
   /** The instructions for the AI. */
   function instructions(classNames) {
     return [
@@ -378,23 +389,66 @@ const AiDetector = (() => {
       "Find EVERY separate physical item in the LAST picture and draw a tight box around each one.",
       "Each item gets its own box, even when items touch or overlap.",
       "Do not box shadows, reflections, patches of sunlight, marks or patterns on the table, or the table itself.",
-      `Label each item with exactly one of: ${classNames.join(", ")}, or ${OTHER} if it is none of these.`,
-      "Plastic: plastic bottles, cups, containers, bags and wrappers.",
-      "Can: metal drink or food cans, including crushed ones.",
-      "Paper: paper, cardboard, cartons made of card, newspaper, paper cups.",
-      `${OTHER}: anything else (glass, food, cloth, electronics, people, hands).`,
+      `Label each item with exactly one of: ${classNames.join(", ")}, or ${OTHER}. Be strict: only the items listed below count as recyclable; everything else is ${OTHER}.`,
+      "Plastic: ONLY these two kinds.",
+      "  PET #1: clear water bottles, soft drink bottles, juice bottles, mouthwash bottles, clear food containers.",
+      "  HDPE #2: shampoo, conditioner and detergent bottles, milk jugs, jerrycans, sturdy buckets.",
+      `  Every other plastic is ${OTHER}: bags, wrappers, films, cups, straws, cutlery, foam boxes, black or coloured food trays, toys.`,
+      `Can: ONLY aluminium drink cans (soft drinks, beer, energy drinks, sparkling water), including crushed ones. Steel or tin food cans, biscuit tins, aerosol cans and other metal are ${OTHER}.`,
+      "Paper: ONLY recyclable paper and card.",
+      "  Office paper: printer paper, notebooks, envelopes (plastic-window envelopes too), flyers, catalogs.",
+      "  Print & packaging: newspapers, magazines, kraft paper, paper grocery or gift bags without foil or glitter.",
+      "  Cardboard: flattened shipping boxes, cereal boxes, tissue boxes, paper tubes.",
+      `  Paper with foil, glitter or wax, paper cups, tissues, napkins and greasy or food-stained paper are ${OTHER}.`,
+      `${OTHER}: anything not listed above (glass, food, cloth, electronics, other plastics and metals, people, hands).`,
+      'type: the kind within the label. Plastic: "PET #1" or "HDPE #2". Can: "Aluminium".',
+      `Paper: \"Office paper\", \"Print & packaging\" or \"Cardboard\". ${OTHER}: \"\".`,
+      `size: ONLY for plastic water or drink bottles, the closest of ${SIZES.map((x) => `\"${x}\"`).join(", ")}.`,
+      'Judge it from the bottle\'s shape and its size next to the other items. Use "" for anything that is not such a bottle, or if you cannot tell.',
       "The photo is exactly 1000 x 1000 pixels. Grey bars at the edges are padding: never box them.",
       "bbox_2d is [x_min, y_min, x_max, y_max] in pixels of this 1000 x 1000 photo",
       "(0,0 is the top-left corner, 1000,1000 the bottom-right corner). x goes left to right, y top to bottom.",
       "Each box must tightly cover only its own item.",
       "confidence is how sure you are of the label, from 0 to 1.",
-      "description is 2 to 4 words, e.g. 'crushed drink can' or 'clear water bottle'.",
+      "description is 2 to 4 words, e.g. 'clear water bottle' or 'crushed soda can'.",
       "Earlier pictures, if any, are single items checked by people: when an item in the photo",
       "looks like one of them, use that example's label.",
       "Reply with JSON only, in exactly this shape:",
-      '{"items":[{"bbox_2d":[x_min,y_min,x_max,y_max],"label":"...","description":"...","confidence":0.9}]}',
-      'Return at most 30 items. If there are no items, reply {"items":[]}.',
+      '{"items":[{"bbox_2d":[x_min,y_min,x_max,y_max],"label":"...","type":"...","size":"...","description":"...","confidence":0.9}]}',
+      'Return at most 25 items. If there are no items, reply {"items":[]}.',
     ].join("\n");
+  }
+
+  /** The AI's "type", kept only if it is one of the allowed kinds for that label. */
+  function readType(label, value) {
+    const allowed = TYPES[String(label).toLowerCase()] || [];
+    const wanted = String(value || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+    return (
+      allowed.find(
+        (t) => t.toLowerCase() === wanted || wanted.startsWith(t.toLowerCase().split(" ")[0]),
+      ) || ""
+    );
+  }
+
+  /** The AI's bottle size, matched to one of SIZES by its numbers ("500ml", "1.5 L" and so on). */
+  function readSize(value) {
+    const text = String(value || "")
+      .toLowerCase()
+      .replace(/\s+/g, "");
+    if (!text) return "";
+    const exact = SIZES.find((x) => x.toLowerCase().replace(/\s+/g, "") === text);
+    if (exact) return exact;
+    const n = parseFloat(text.replace(",", "."));
+    if (!Number.isFinite(n)) return "";
+    const ml = /l$|litre|liter/.test(text) && !/ml/.test(text) ? n * 1000 : n;
+    if (ml >= 300 && ml < 420) return SIZES.at(0);
+    if (ml >= 420 && ml < 560) return SIZES.at(1);
+    if (ml >= 560 && ml < 850) return SIZES.at(2);
+    if (ml >= 850 && ml <= 1600) return SIZES.at(3);
+    return "";
   }
 
   /** The request body: examples first, then the photo. */
@@ -571,11 +625,25 @@ const AiDetector = (() => {
       const answer = String(found.label || "")
         .trim()
         .toLowerCase();
-      const label = classNames.find((name) => name.toLowerCase() === answer);
+      let label = classNames.find((name) => name.toLowerCase() === answer);
+      // the rules say only PET #1 / HDPE #2 plastic and aluminium cans count: if the AI names
+      // another kind anyway, follow the rules and make it Other
+      const said = String(found.type || "").toLowerCase();
+      if (
+        label &&
+        label.toLowerCase() === "plastic" &&
+        /#\s*[3-7]|\b(pp|ps|pvc|v|ldpe|polypropylene|polystyrene|styrofoam|foam|other)\b/.test(said)
+      )
+        label = undefined;
+      if (label && label.toLowerCase() === "can" && /\b(steel|tin|iron)\b/.test(said))
+        label = undefined;
       const confidence = Number(found.confidence);
+      const type = label ? readType(label, found.type) : "";
       items.push({
         box,
         label: label || OTHER,
+        type,
+        size: label && label.toLowerCase() === "plastic" ? readSize(found.size) : "",
         description: String(found.description || "").slice(0, 60),
         confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0.5,
       });
@@ -589,7 +657,7 @@ const AiDetector = (() => {
     return items;
   }
 
-  return { findItems, OTHER, MAX_EXAMPLES };
+  return { findItems, OTHER, MAX_EXAMPLES, TYPES, SIZES };
 })();
 
 </script>
@@ -682,7 +750,7 @@ window.APP_CONFIG = {
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8b9479", ink: "#ffffff", text: "#5b6a45" };
   const OTHER_ITEM = { name: "Other", colour: "#5b6a45", ink: "#ffffff", text: "#5b6a45" }; // AI: not recyclable here
-  const APP_VERSION = "v17"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
+  const APP_VERSION = "v18"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -958,6 +1026,19 @@ window.APP_CONFIG = {
       key.append(row);
     }
     bar.setAttribute("aria-label", parts.map((p) => `${p.name} ${p.n} of ${total}`).join(", "));
+
+    // what kind of plastic, can and paper, and plastic bottle sizes
+    const detail = $("type-detail");
+    detail.replaceChildren();
+    for (const line of typeLines(items.map(decide))) {
+      const row = document.createElement("li");
+      const name = document.createElement("b");
+      paint(name, line.cls);
+      name.textContent = `${line.cls.name}: `;
+      row.append(name, line.text);
+      detail.append(row);
+    }
+    detail.hidden = !detail.children.length;
   }
 
   /* ---------- Taking the results away: Copy summary / Download CSV ---------- */
@@ -970,6 +1051,8 @@ window.APP_CONFIG = {
       return {
         number: numbers[index] ?? "",
         description: item.aiDescription || "",
+        type: detailOf(item).type,
+        size: detailOf(item).size,
         category: nameOf(decision),
         guess: decision.cls ? "" : decision.guess ? decision.guess.name : "",
         confidence: decision.score == null ? "" : decision.score.toFixed(2),
@@ -982,6 +1065,7 @@ window.APP_CONFIG = {
     const lines = [
       `Recycling count: ${$("summary").textContent}`,
       $("summary-detail").textContent,
+      ...typeLines(items.map(decide)).map((l) => `${l.cls.name}: ${l.text}`),
       "",
     ];
     const otherRows = resultRows().filter((row) => row.category === OTHER_ITEM.name);
@@ -994,7 +1078,8 @@ window.APP_CONFIG = {
           : row.guess
             ? `, leaning ${row.guess.toLowerCase()}`
             : "";
-      lines.push(`${row.number}. ${row.category}${pct}${note}`);
+      const kind = [row.type, row.size && `about ${row.size}`].filter(Boolean).join(", ");
+      lines.push(`${row.number}. ${row.category}${kind ? ` (${kind})` : ""}${pct}${note}`);
     }
     if (otherRows.length) {
       const what = otherRows.map((row) => row.description).filter(Boolean);
@@ -1017,6 +1102,8 @@ window.APP_CONFIG = {
     const header = [
       "item",
       "category",
+      "type",
+      "bottle_size",
       "description",
       "best_guess_if_not_sure",
       "confidence",
@@ -1031,7 +1118,16 @@ window.APP_CONFIG = {
     ];
     for (const row of ordered) {
       lines.push(
-        [row.number, row.category, row.description, row.guess, row.confidence, row.decidedBy]
+        [
+          row.number,
+          row.category,
+          row.type,
+          row.size,
+          row.description,
+          row.guess,
+          row.confidence,
+          row.decidedBy,
+        ]
           .map(quote)
           .join(","),
       );
@@ -1184,7 +1280,52 @@ window.APP_CONFIG = {
       aiOther: k < 0,
       aiConfidence: found.confidence,
       aiDescription: found.description,
+      aiLabel: found.label,
+      aiType: found.type, // e.g. "PET #1", "Aluminium", "Cardboard"
+      aiSize: found.size, // plastic bottles only, e.g. "500 ml"
     };
+  }
+
+  /** The AI's type and bottle size, while they still fit the item's category (not after a relabel). */
+  function detailOf(item) {
+    if (item.override && item.override !== String(item.aiLabel || "").toLowerCase())
+      return { type: "", size: "" };
+    return { type: item.aiType || "", size: item.aiSize || "" };
+  }
+
+  /** "PET #1 · clear water bottle · about 500 ml" */
+  function aiWords(item) {
+    const { type, size } = detailOf(item);
+    return [type, item.aiDescription, size && `about ${size}`].filter(Boolean).join(" · ");
+  }
+
+  /**
+   * One line per material with a breakdown by type, e.g.
+   * "Plastic: 3 PET #1 (2 × 500 ml, 1 × 1–1.5 L) · 1 HDPE #2"
+   */
+  function typeLines(decisions) {
+    const lines = [];
+    for (const c of materials()) {
+      const kinds = new Map();
+      items.forEach((item, i) => {
+        if (decisions[i].cls !== c) return;
+        const { type, size } = detailOf(item);
+        const kind = type || "kind not given";
+        if (!kinds.has(kind)) kinds.set(kind, { n: 0, sizes: new Map() });
+        const entry = kinds.get(kind);
+        entry.n++;
+        if (size) entry.sizes.set(size, (entry.sizes.get(size) || 0) + 1);
+      });
+      if (!kinds.size || (kinds.size === 1 && kinds.has("type not given"))) continue;
+      const parts = [...kinds].map(([kind, { n, sizes }]) => {
+        const sized = (AiDetector.SIZES || [])
+          .filter((x) => sizes.has(x))
+          .map((x) => `${sizes.get(x)} × ${x}`);
+        return `${n} ${kind}${sized.length ? ` (${sized.join(", ")})` : ""}`;
+      });
+      lines.push({ cls: c, text: parts.join(" · ") });
+    }
+    return lines;
   }
 
   /**
@@ -1318,9 +1459,9 @@ window.APP_CONFIG = {
       : item.drawnByHand
         ? "Added by you: tap to choose what it is"
         : decision.other
-          ? `AI: ${item.aiDescription || "not plastic, can or paper"}`
+          ? `AI: ${item.aiDescription || "not on the recycling list"}`
           : decision.cls
-            ? `AI${item.aiDescription ? `: ${item.aiDescription}` : ""}`
+            ? `AI${aiWords(item) ? `: ${aiWords(item)}` : ""}`
             : `AI not sure${decision.guess ? `, leaning ${decision.guess.name.toLowerCase()}` : ""}`;
     if (item.exampleId) source.textContent += " · saved as example";
     middle.append(nameEl, source);
@@ -1350,7 +1491,7 @@ window.APP_CONFIG = {
     const source = document.createElement("div");
     source.className = "source";
     const what = [...new Set(indexes.map((i) => items[i].aiDescription).filter(Boolean))];
-    source.textContent = `${what.length ? `${what.slice(0, 4).join(", ")}${what.length > 4 ? "…" : ""} · ` : ""}not plastic, can or paper`;
+    source.textContent = `${what.length ? `${what.slice(0, 4).join(", ")}${what.length > 4 ? "…" : ""} · ` : ""}not on the recycling list`;
     middle.append(nameEl, source);
     const toggle = document.createElement("div");
     toggle.className = "score";
@@ -1437,8 +1578,8 @@ window.APP_CONFIG = {
     $("editor-title").textContent = number ? `Item ${number}` : "Other item";
     $("editor-scores").textContent = item.drawnByHand
       ? "What is it?"
-      : item.aiDescription
-        ? `AI saw: ${item.aiDescription}`
+      : aiWords(item)
+        ? `AI saw: ${aiWords(item)}`
         : "";
     $("editor").hidden = false;
     renderPhoto();
