@@ -133,8 +133,18 @@ const AiDetector = (() => {
     return "";
   }
 
+  /** Rules learned from many users' corrections (shared-learning.js), added to the instructions. */
+  function lessonText(lessons) {
+    if (!lessons || !lessons.length) return "";
+    return [
+      "",
+      "Lessons from people's corrections of earlier photos. Follow them when an item matches:",
+      ...lessons.map((l) => `- ${l}`),
+    ].join("\n");
+  }
+
   /** The request body: examples first, then the photo. */
-  function buildRequest(photoUrl, classNames, examples, model) {
+  function buildRequest(photoUrl, classNames, examples, model, lessons = []) {
     const content = [];
     examples.forEach((example, i) => {
       content.push({
@@ -148,7 +158,7 @@ const AiDetector = (() => {
     const request = {
       model,
       messages: [
-        { role: "system", content: instructions(classNames) },
+        { role: "system", content: instructions(classNames) + lessonText(lessons) },
         { role: "user", content },
       ],
       response_format: { type: "json_object" },
@@ -298,6 +308,7 @@ const AiDetector = (() => {
       classNames,
       examples.slice(0, MAX_EXAMPLES),
       connection.model,
+      connection.lessons,
     );
     const list = readReply(await send(request, connection));
     const items = [];

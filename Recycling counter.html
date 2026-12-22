@@ -153,6 +153,17 @@
             </p>
             <button id="btn-confirm" class="primary" type="button">Yes, these are right</button>
             <span id="feedback-note" role="status"></span>
+            <div id="shared-note" hidden>
+              <p>
+                Your corrections are shared anonymously, so the AI improves for everyone. Use
+                <b>Other</b> for real items that aren't recyclable, and <b>Remove</b> for boxes on
+                something that isn't an item.
+              </p>
+              <label class="check" for="setting-share-pictures">
+                <input id="setting-share-pictures" type="checkbox" />
+                <span>Also share a small picture of each item I correct</span>
+              </label>
+            </div>
           </div>
 
           <div class="export" id="export" hidden>
@@ -228,7 +239,9 @@
       </div>
       <div class="editor-buttons" id="editor-buttons">
         <!-- one button per class, added in front of these two by app.js -->
-        <button class="remove" id="btn-remove" type="button">Remove</button>
+        <button class="remove" id="btn-remove" type="button" title="Not an item: remove the box">
+          Remove
+        </button>
         <button class="done" id="btn-done" type="button">Done</button>
       </div>
     </div>
@@ -312,6 +325,121 @@ const Learning = (() => {
   const count = () => examples.length;
 
   return { load, add, remove, all, count };
+})();
+
+</script>
+    <script>
+/* =========================================================
+   shared-learning.js – corrections shared between all users
+   ---------------------------------------------------------
+   The AI can't be retrained, but it can be told what people have
+   taught it. This module talks to the same Cloudflare worker that
+   holds the AI key (tools/groq-proxy-worker.js):
+
+     POST /scan      a scan happened, with how many items it found
+     POST /feedback  what users corrected, removed, added or confirmed
+     GET  /lessons   rules learned from many users' corrections, e.g.
+                     'Items like "biscuit tin" should be labelled Other'
+
+   The lessons are added to the AI's instructions on every scan.
+   Nothing here can stop the app from working: if the worker is not
+   reachable, scans go on as before.
+
+   Sent: the AI's label, type, size and few-word description, the
+   user's label, an anonymous random id for this device, and – only
+   if the user ticks the box – a small picture of the corrected item.
+   ========================================================= */
+
+const SharedLearning = (() => {
+  let base = ""; // the worker's address, e.g. https://groq-api.example.workers.dev
+  let lessons = [];
+
+  /** An anonymous random id for this device, so a lesson needs several different people. */
+  const clientId = (() => {
+    try {
+      let id = localStorage.getItem("recycling-client");
+      if (!id) {
+        id = crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        localStorage.setItem("recycling-client", id);
+      }
+      return id;
+    } catch (error) {
+      return `session-${Math.random().toString(36).slice(2)}`;
+    }
+  })();
+
+  /** Is the user happy to share pictures of the items they correct? (default: no) */
+  function sharePictures(value) {
+    try {
+      if (value !== undefined)
+        localStorage.setItem("recycling-share-pictures", value ? "yes" : "no");
+      return localStorage.getItem("recycling-share-pictures") === "yes";
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /** Start: only when the app reaches the AI through the worker (not with a key on this device). */
+  function start(serverUrl) {
+    base = String(serverUrl || "").replace(/\/+$/, "");
+    if (base) refreshLessons();
+  }
+
+  const on = () => Boolean(base);
+
+  async function post(path, body) {
+    if (!base) return false;
+    try {
+      const response = await fetch(`${base}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" }, // no permission round-trip needed
+        body: JSON.stringify(body),
+        keepalive: JSON.stringify(body).length < 60000,
+      });
+      return response.ok;
+    } catch (error) {
+      return false; // offline or worker not updated yet: the app carries on
+    }
+  }
+
+  async function refreshLessons() {
+    if (!base) return;
+    try {
+      const response = await fetch(`${base}/lessons`, { cache: "no-store" });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (Array.isArray(data.lessons))
+        lessons = data.lessons.filter((l) => typeof l === "string").slice(0, 30);
+    } catch (error) {
+      // keep the lessons we have
+    }
+  }
+
+  const newScanId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+  /** A scan finished with this many items. */
+  function reportScan(scanId, itemCount, model) {
+    post("/scan", { scan_id: scanId, client: clientId, model, items: itemCount });
+    refreshLessons(); // for the next photo
+  }
+
+  /** events: [{ action, ai_label, ai_type, ai_size, ai_description, user_label, image }] */
+  function report(scanId, events) {
+    if (!events.length) return Promise.resolve(false);
+    return post("/feedback", { scan_id: scanId, client: clientId, events });
+  }
+
+  return {
+    start,
+    on,
+    report,
+    reportScan,
+    newScanId,
+    sharePictures,
+    lessons: () => lessons.slice(),
+  };
 })();
 
 </script>
@@ -451,8 +579,18 @@ const AiDetector = (() => {
     return "";
   }
 
+  /** Rules learned from many users' corrections (shared-learning.js), added to the instructions. */
+  function lessonText(lessons) {
+    if (!lessons || !lessons.length) return "";
+    return [
+      "",
+      "Lessons from people's corrections of earlier photos. Follow them when an item matches:",
+      ...lessons.map((l) => `- ${l}`),
+    ].join("\n");
+  }
+
   /** The request body: examples first, then the photo. */
-  function buildRequest(photoUrl, classNames, examples, model) {
+  function buildRequest(photoUrl, classNames, examples, model, lessons = []) {
     const content = [];
     examples.forEach((example, i) => {
       content.push({
@@ -466,7 +604,7 @@ const AiDetector = (() => {
     const request = {
       model,
       messages: [
-        { role: "system", content: instructions(classNames) },
+        { role: "system", content: instructions(classNames) + lessonText(lessons) },
         { role: "user", content },
       ],
       response_format: { type: "json_object" },
@@ -616,6 +754,7 @@ const AiDetector = (() => {
       classNames,
       examples.slice(0, MAX_EXAMPLES),
       connection.model,
+      connection.lessons,
     );
     const list = readReply(await send(request, connection));
     const items = [];
@@ -749,8 +888,9 @@ window.APP_CONFIG = {
    */
   const BACKGROUND_NAMES = ["background", "empty", "table", "nothing", "none"];
   const BACKGROUND = { name: "Table?", colour: "#8b9479", ink: "#ffffff", text: "#5b6a45" };
+  const OTHER_KEY = "other"; // the user's choice "Other" when fixing an item
   const OTHER_ITEM = { name: "Other", colour: "#5b6a45", ink: "#ffffff", text: "#5b6a45" }; // AI: not recyclable here
-  const APP_VERSION = "v18"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
+  const APP_VERSION = "v19"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -775,6 +915,7 @@ window.APP_CONFIG = {
   let items = []; // [{ box, scores, thumb, override }]
   let selected = -1; // index of the item being fixed
   let othersOpen = false; // the grouped "Other" row in the list is expanded
+  let scanId = ""; // this photo's id in the shared corrections
   let drawingMode = false;
 
   function setStatus(text, kind = "") {
@@ -796,6 +937,9 @@ window.APP_CONFIG = {
     buildClassControls();
     await Learning.load(); // the checked examples that are shown to the AI
     loadAiSettings();
+    SharedLearning.start(ai.serverUrl); // corrections shared between users (needs the worker)
+    $("setting-share-pictures").checked = SharedLearning.sharePictures();
+    $("shared-note").hidden = !SharedLearning.on();
     showReady();
     if (photo) scanPhoto();
   }
@@ -861,6 +1005,8 @@ window.APP_CONFIG = {
    * Returns { cls, score } or { cls: null, guess, score }.
    */
   function decide(item) {
+    if (item.override === OTHER_KEY)
+      return { cls: null, background: true, other: true, score: null };
     if (item.override) return { cls: classes.find((c) => c.key === item.override), score: null };
     if (item.aiOther) return { cls: null, background: true, other: true, score: item.aiConfidence };
     if (item.drawnByHand) return { cls: null, guess: null, score: null }; // waiting for the user to pick
@@ -940,6 +1086,15 @@ window.APP_CONFIG = {
       button.addEventListener("click", () => relabelSelected(c.key));
       buttons.insertBefore(button, $("btn-remove"));
     }
+    // "Other": a real item, but not on the recycling list
+    const other = document.createElement("button");
+    other.type = "button";
+    other.className = "set-class";
+    other.id = "btn-set-other";
+    other.textContent = OTHER_ITEM.name;
+    paint(other, OTHER_ITEM);
+    other.addEventListener("click", () => relabelSelected(OTHER_KEY));
+    buttons.insertBefore(other, $("btn-remove"));
   }
 
   /** Count decisions per class. Returns { counts: { plastic: 2, … }, others, unsure, total }. */
@@ -1149,6 +1304,30 @@ window.APP_CONFIG = {
   /* ---------- Checked examples, shown to the AI (see learning.js) ---------- */
 
   /** Save an item as an example with this label (replacing any example saved for it before). */
+  /** One correction for the shared database (see shared-learning.js). */
+  function sharedFields(item, action, userLabel) {
+    const event = {
+      action,
+      ai_label: item.drawnByHand ? "" : item.aiLabel || (item.aiOther ? "Other" : ""),
+      ai_type: item.drawnByHand ? "" : item.aiType || "",
+      ai_size: item.drawnByHand ? "" : item.aiSize || "",
+      ai_description: item.drawnByHand ? "" : item.aiDescription || "",
+      user_label: userLabel,
+    };
+    // a small picture of the item, only if the user agreed to share pictures
+    if (action !== "confirm" && item.crop && SharedLearning.sharePictures()) {
+      const small = document.createElement("canvas");
+      small.width = small.height = 160;
+      small.getContext("2d").drawImage(item.crop, 0, 0, 160, 160);
+      event.image = small.toDataURL("image/jpeg", 0.75);
+    }
+    return event;
+  }
+
+  function shareEvent(item, action, userLabel) {
+    SharedLearning.report(scanId, [sharedFields(item, action, userLabel)]);
+  }
+
   async function saveExample(item, key, corrected = false) {
     if (!item.crop) return false;
     if (item.exampleId) await Learning.remove(item.exampleId);
@@ -1156,7 +1335,7 @@ window.APP_CONFIG = {
     const example = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       key,
-      label: key === NOT_ITEM ? "not an item" : cls.label,
+      label: key === NOT_ITEM ? "not an item" : key === OTHER_KEY ? "Other" : cls.label,
       image: item.crop.toDataURL("image/jpeg", 0.85),
       created: new Date().toISOString(),
       corrected, // true = the user changed the label (these are shown to the AI first)
@@ -1185,6 +1364,14 @@ window.APP_CONFIG = {
       }
       if (await saveExample(item, decision.cls.key)) saved++;
     }
+    // tell the shared database which AI answers people confirmed (for the accuracy figures)
+    const confirmed = items
+      .filter((item) => !item.override && !item.drawnByHand && !item.confirmedShared)
+      .map((item) => {
+        item.confirmedShared = true;
+        return sharedFields(item, "confirm", nameOf(decide(item)));
+      });
+    SharedLearning.report(scanId, confirmed);
     const known = Learning.count();
     let note = saved
       ? `Thanks! Saved ${plural(saved, "example", "examples")} for the AI (${known} in total).`
@@ -1245,6 +1432,7 @@ window.APP_CONFIG = {
     busy.hidden = false;
     busy.textContent = "Asking the AI…";
     let problem = "";
+    scanId = SharedLearning.newScanId();
     try {
       const found = await AiDetector.findItems(
         photo,
@@ -1252,9 +1440,10 @@ window.APP_CONFIG = {
         photo.naturalHeight,
         materials().map((c) => c.label),
         examplesForAi(),
-        ai,
+        { ...ai, lessons: SharedLearning.lessons() }, // what many users have taught it
       );
       items = found.map((f) => aiItem(f));
+      SharedLearning.reportScan(scanId, items.length, ai.model);
     } catch (error) {
       console.error(error);
       problem = error.message;
@@ -1347,6 +1536,10 @@ window.APP_CONFIG = {
           image: example.image,
           answer: "not an item (shadow, light or table): do not box this",
         });
+        continue;
+      }
+      if (example.key === OTHER_KEY) {
+        chosen.push({ image: example.image, answer: "Other (not on the recycling list)" });
         continue;
       }
       const cls = classes.find((c) => c.key === example.key);
@@ -1595,8 +1788,16 @@ window.APP_CONFIG = {
   async function relabelSelected(key) {
     if (selected < 0) return;
     const item = items[selected];
+    const wasChosen = item.override;
     item.override = key;
     closeEditor();
+    if (wasChosen !== key) {
+      shareEvent(
+        item,
+        item.drawnByHand ? "add" : "relabel",
+        key === OTHER_KEY ? "Other" : classes.find((c) => c.key === key).label,
+      );
+    }
     await saveExample(item, key, true); // a correction is the most useful example for the AI
     renderPhoto();
   }
@@ -1605,6 +1806,7 @@ window.APP_CONFIG = {
     if (selected < 0) return;
     const [item] = items.splice(selected, 1);
     closeEditor();
+    if (!item.drawnByHand) shareEvent(item, "remove", "");
     // a removed box teaches the app what is NOT an item (a shadow, a mark on the table)
     if (!item.drawnByHand) await saveExample(item, NOT_ITEM);
     renderPhoto();
@@ -1709,6 +1911,9 @@ window.APP_CONFIG = {
   $("btn-rescan").addEventListener("click", scanPhoto);
   $("btn-copy").addEventListener("click", copySummary);
   $("btn-confirm").addEventListener("click", confirmItems);
+  $("setting-share-pictures").addEventListener("change", (event) =>
+    SharedLearning.sharePictures(event.target.checked),
+  );
 
   // "How to use": remember if it was folded away, so returning users see the app first
   try {

@@ -153,6 +153,17 @@
             </p>
             <button id="btn-confirm" class="primary" type="button">Yes, these are right</button>
             <span id="feedback-note" role="status"></span>
+            <div id="shared-note" hidden>
+              <p>
+                Your corrections are shared anonymously, so the AI improves for everyone. Use
+                <b>Other</b> for real items that aren't recyclable, and <b>Remove</b> for boxes on
+                something that isn't an item.
+              </p>
+              <label class="check" for="setting-share-pictures">
+                <input id="setting-share-pictures" type="checkbox" />
+                <span>Also share a small picture of each item I correct</span>
+              </label>
+            </div>
           </div>
 
           <div class="export" id="export" hidden>
@@ -228,7 +239,9 @@
       </div>
       <div class="editor-buttons" id="editor-buttons">
         <!-- one button per class, added in front of these two by app.js -->
-        <button class="remove" id="btn-remove" type="button">Remove</button>
+        <button class="remove" id="btn-remove" type="button" title="Not an item: remove the box">
+          Remove
+        </button>
         <button class="done" id="btn-done" type="button">Done</button>
       </div>
     </div>
@@ -246,6 +259,7 @@
 
     <!-- App code -->
     <script src="js/learning.js"></script>
+    <script src="js/shared-learning.js"></script>
     <script src="js/ai-detector.js"></script>
     <script src="js/config.js"></script>
     <script src="js/app.js"></script>

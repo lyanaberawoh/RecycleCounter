@@ -815,3 +815,15 @@ summary {
     color: color-mix(in srgb, var(--c-text, var(--unsure)) 55%, #ffffff);
   }
 }
+
+/* shared learning note under "Are these right?" */
+#shared-note {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--muted);
+}
+#shared-note p {
+  margin: 0 0 8px;
+}

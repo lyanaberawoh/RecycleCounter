@@ -83,3 +83,25 @@ The AI follows these rules; anything else is counted as **Other**.
 - **Bottle size** – for plastic water and drink bottles the AI estimates 330–355 ml, 500 ml, 600–750 ml or 1–1.5 L from the photo. It is an estimate: check it on the label.
 
 These rules are written in `js/ai-detector.js` (the `instructions` function).
+
+## Shared learning (v19)
+
+Every user's corrections are saved in a small database, and the AI learns from them.
+
+1. After a scan, users fix wrong items (**Plastic / Can / Paper / Other**), **Remove** boxes that
+   are not items, or tap **Yes, these are right**.
+2. The app sends these answers to the Cloudflare worker, which stores them in the D1 database
+   `recycle-feedback` (tables in `tools/feedback-schema.sql`). Each device gets an anonymous random
+   id. A small picture of a corrected item is only sent if the user ticks
+   *Also share a small picture of each item I correct*.
+3. When at least **3 different people** (`LESSON_MIN`) make the same correction, it becomes a
+   **lesson**, e.g. *Items like "biscuit tin" should be labelled Other, not Can*.
+4. Every scan adds the current lessons (at most 30) to the AI's instructions, so the AI improves
+   for everyone.
+
+**Admin page:** `https://<your-worker>.workers.dev/admin` (password = the `ADMIN_KEY` secret).
+It shows scans, the correction rate per week (lower = the AI is getting better), every lesson with
+a setting (*Automatic*, *Always use*, *Never use*) and the latest corrections, which you can delete.
+
+Worker settings: `GROQ_API_KEY` (secret), `ALLOWED_ORIGIN`, `ADMIN_KEY` (secret), `LESSON_MIN`
+(optional, default 3) and a D1 binding named `DB`.
