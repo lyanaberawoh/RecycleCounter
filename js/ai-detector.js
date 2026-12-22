@@ -59,7 +59,7 @@ const AiDetector = (() => {
   const TYPES = {
     plastic: ["PET #1", "HDPE #2"],
     can: ["Aluminium"],
-    paper: ["Office paper", "Print & packaging", "Cardboard"],
+    paper: ["Office paper", "Print & packaging"],
   };
   /** Bottle sizes the AI picks from (plastic water and drink bottles only). */
   const SIZES = ["330–355 ml", "500 ml", "600–750 ml", "1–1.5 L"];
@@ -77,14 +77,14 @@ const AiDetector = (() => {
       "  HDPE #2: shampoo, conditioner and detergent bottles, milk jugs, jerrycans, sturdy buckets.",
       `  Every other plastic is ${OTHER}: bags, wrappers, films, cups, straws, cutlery, foam boxes, black or coloured food trays, toys.`,
       `Can: ONLY aluminium drink cans (soft drinks, beer, energy drinks, sparkling water), including crushed ones. Steel or tin food cans, biscuit tins, aerosol cans and other metal are ${OTHER}.`,
-      "Paper: ONLY recyclable paper and card.",
+      "Paper: ONLY these two kinds of flat, thin recyclable paper.",
       "  Office paper: printer paper, notebooks, envelopes (plastic-window envelopes too), flyers, catalogs.",
       "  Print & packaging: newspapers, magazines, kraft paper, paper grocery or gift bags without foil or glitter.",
-      "  Cardboard: flattened shipping boxes, cereal boxes, tissue boxes, paper tubes.",
+      `  Cardboard is NOT Paper: shipping boxes, cereal boxes, tissue boxes, egg cartons, paper tubes and any other card or carton are ${OTHER}.`,
       `  Paper with foil, glitter or wax, paper cups, tissues, napkins and greasy or food-stained paper are ${OTHER}.`,
       `${OTHER}: anything not listed above (glass, food, cloth, electronics, other plastics and metals, people, hands).`,
       'type: the kind within the label. Plastic: "PET #1" or "HDPE #2". Can: "Aluminium".',
-      `Paper: \"Office paper\", \"Print & packaging\" or \"Cardboard\". ${OTHER}: \"\".`,
+      `Paper: \"Office paper\" or \"Print & packaging\". ${OTHER}: \"\".`,
       `size: ONLY for plastic water or drink bottles, the closest of ${SIZES.map((x) => `\"${x}\"`).join(", ")}.`,
       'Judge it from the bottle\'s shape and its size next to the other items. Use "" for anything that is not such a bottle, or if you cannot tell.',
       "The photo is exactly 1000 x 1000 pixels. Grey bars at the edges are padding: never box them.",
@@ -329,6 +329,14 @@ const AiDetector = (() => {
       )
         label = undefined;
       if (label && label.toLowerCase() === "can" && /\b(steel|tin|iron)\b/.test(said))
+        label = undefined;
+      // cardboard does not count as Paper
+      const paperWords = `${said} ${String(found.description || "").toLowerCase()}`;
+      if (
+        label &&
+        label.toLowerCase() === "paper" &&
+        /cardboard|carton|corrugated|\b(card|box|boxes|tube)\b/.test(paperWords)
+      )
         label = undefined;
       const confidence = Number(found.confidence);
       const type = label ? readType(label, found.type) : "";

@@ -73,13 +73,13 @@ at most 3 pictures per request: the photo and 2 examples.)
   `python tools/build_single_file.py` to make `Recycling counter.html`, which uses
   the connection in `config.js`.
 
-## What counts as recyclable (v18)
+## What counts as recyclable (v20)
 
 The AI follows these rules; anything else is counted as **Other**.
 
 - **Plastic** – only PET #1 (clear water, soft drink and juice bottles, mouthwash bottles, clear food containers) and HDPE #2 (shampoo, conditioner and detergent bottles, milk jugs, jerrycans, sturdy buckets). Other plastics (bags, wrappers, cups, foam, PP #5 and so on) are Other.
 - **Can** – only aluminium drink cans. Steel or tin food cans, biscuit tins and aerosols are Other.
-- **Paper** – Office paper (printer paper, notebooks, envelopes incl. plastic-window ones, flyers, catalogs); Print & packaging (newspapers, magazines, kraft paper, paper bags without foil or glitter); Cardboard (flattened boxes, cereal and tissue boxes, paper tubes). Foil, glitter, waxed, greasy paper, paper cups and tissues are Other.
+- **Paper** – Office paper (printer paper, notebooks, envelopes incl. plastic-window ones, flyers, catalogs); Print & packaging (newspapers, magazines, kraft paper, paper bags without foil or glitter). Cardboard (boxes, cartons, paper tubes) is **Other**. Foil, glitter, waxed, greasy paper, paper cups and tissues are Other.
 - **Bottle size** – for plastic water and drink bottles the AI estimates 330–355 ml, 500 ml, 600–750 ml or 1–1.5 L from the photo. It is an estimate: check it on the label.
 
 These rules are written in `js/ai-detector.js` (the `instructions` function).

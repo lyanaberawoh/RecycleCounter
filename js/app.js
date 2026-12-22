@@ -50,7 +50,7 @@
   const BACKGROUND = { name: "Table?", colour: "#8b9479", ink: "#ffffff", text: "#5b6a45" };
   const OTHER_KEY = "other"; // the user's choice "Other" when fixing an item
   const OTHER_ITEM = { name: "Other", colour: "#5b6a45", ink: "#ffffff", text: "#5b6a45" }; // AI: not recyclable here
-  const APP_VERSION = "v19"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
+  const APP_VERSION = "v20"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -630,7 +630,7 @@
       aiConfidence: found.confidence,
       aiDescription: found.description,
       aiLabel: found.label,
-      aiType: found.type, // e.g. "PET #1", "Aluminium", "Cardboard"
+      aiType: found.type, // e.g. "PET #1", "Aluminium", "Office paper"
       aiSize: found.size, // plastic bottles only, e.g. "500 ml"
     };
   }
