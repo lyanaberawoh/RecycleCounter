@@ -125,3 +125,10 @@ photos are not saved and are not sent to the shared-learning database.
 Link straight to a tab with `#people` or `#recycling` at the end of the address.
 
 Earlier versions are kept as branches (`v20-recycling-counter`, `v19-shared-learning`, …).
+
+### v22: fewer false people
+The AI now gives a "sure" score per person (boxes below 0.4 are dropped) and is told that chairs,
+monitors, bags, clothes and dark shapes are not people. After the first answer, the app sends one
+picture of numbered close-ups of every box (up to 36) and asks whether each one shows a person;
+rejected boxes are greyed out (✕) and not counted, and can be tapped back. If this check fails
+(e.g. the per-minute limit), all boxes are kept.
