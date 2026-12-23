@@ -303,8 +303,9 @@
               </li>
               <li>
                 <b>Check the count</b>
-                Each person gets one numbered box on their head. Tap a box that isn't a person to
-                stop counting it, and use <i>Add a missed person</i> for anyone the AI skipped.
+                Each person gets one numbered box on their head. Then double-check for anyone the AI
+                missed: tap <i>Look closer</i>, or <i>Add a missed person</i> and tap on them. Tap a
+                box that isn't a person to stop counting it.
               </li>
               <li>
                 <b>Keep the count</b>
@@ -373,14 +374,17 @@
             </div>
 
             <div class="tools" id="people-tools" hidden>
+              <button id="people-look" type="button" disabled>Look closer</button>
               <button id="people-add" type="button" aria-pressed="false">
                 Add a missed person
               </button>
               <button id="people-rescan" type="button">Scan again</button>
             </div>
             <p class="tip" id="people-tip" hidden>
-              Tap a box that isn't a person to stop counting it (tap it again to undo). To add
-              someone the AI missed, press "Add a missed person" and tap on them.
+              Check the photo for anyone without a box, especially people facing away, at the back
+              or at the edges. <b>Look closer</b> asks the AI to search each half of the photo
+              again; <b>Add a missed person</b> lets you tap on them yourself. Tap a box that isn't
+              a person to stop counting it (tap again to undo).
             </p>
           </section>
 

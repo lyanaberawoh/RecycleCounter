@@ -927,6 +927,10 @@ summary {
   --c-ink: var(--forest);
   border-style: dashed;
 }
+.box.person.by-look {
+  border-style: dotted;
+  border-width: 3px;
+}
 .box.person.removed {
   --c: #9aa58a;
   --c-ink: #fff;

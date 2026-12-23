@@ -24,13 +24,14 @@ const PeopleCounter = (() => {
   const OUTPUT_TOKENS = 2400; // room for about 100 short boxes
   const CHECK_TOKENS = 200;
   const MAX_PEOPLE = 100;
-  const MIN_SURE = 0.4; // boxes the AI itself is less sure of than this are dropped
+  const MIN_SURE = 0.3; // boxes the AI itself is less sure of than this are dropped
   const MAX_CHECK = 36; // the second look checks up to 36 boxes (a 6 × 6 sheet)
 
   let photo = null; // the loaded <img>
   let people = []; // [{ box: {x, y, w, h} in 0–1, byHand, removed }]
   let aiTotal = 0; // the AI's own count, which may include people too small to box
   let adding = false;
+  let looking = false; // "Look closer" is running
 
   /* ---------- the AI connection: the same one the Recycling Counter uses ---------- */
 
@@ -56,19 +57,29 @@ const PeopleCounter = (() => {
 
   /* ---------- asking the AI ---------- */
 
+  /** What counts as a person: shared by the first count and "Look closer". */
+  const WHO_COUNTS = [
+    "Count EVERY real person, whichever way they face:",
+    "- facing the camera, side-on, looking down or away, or seen from the back (back of the head, hair, a headscarf or a hat);",
+    "- standing, sitting, bending or walking; adults and children;",
+    "- partly hidden behind other people, furniture, equipment or the edge of the photo;",
+    "- far away, small, in the background or in a dark part of the photo.",
+    "A person standing behind another person counts if any part of their head can be seen.",
+    "Look across the whole photo in order: left to right, then front to back, and check the gaps between people.",
+    "Count everyone in exactly the same way. Do not judge or mention anyone's gender, age, race or identity.",
+    "NOT people: posters, screens, photos, paintings, statues, mannequins, dolls, reflections; chairs, cameras, tripods,",
+    "lights, monitors, bags, clothes, flowers, dark shapes and shadows.",
+    "If you are not sure something is a person, still box it but give it a low sure (0.3 to 0.6): the app double-checks it.",
+    "Give ONE box per person, around their HEAD only (head and hair, or headscarf or hat), never the whole body.",
+    "If the head is hidden but the body clearly shows, box the top of the part you can see.",
+    "Never give two boxes for the same person, and never one box for two people.",
+  ];
+
   function instructions() {
     return [
-      "You count people in photos of rooms and crowds.",
-      "Find EVERY person in the LAST picture: adults and children; standing, sitting or lying down;",
-      "facing the camera, side-on or seen from behind; near or far; partly hidden behind other people or things.",
-      "Count everyone in exactly the same way. Do not judge or mention anyone's gender, age, race or identity.",
-      "Do NOT count people who are only pictures: posters, screens, photos, paintings, statues, mannequins, dolls, reflections in mirrors or windows.",
-      "Only box a person you can really see: a face, hair or a head on a body.",
-      "These are NOT people: chairs and chair backs, monitors and computers, bags, coats or clothes on chairs, dark shapes, shadows, gaps under desks.",
-      "When you are not sure something is a person, leave it out.",
-      "Give ONE box per person, tightly around their HEAD (head and hair).",
-      "If a person's head cannot be seen but their body clearly can, box the part of them that can be seen.",
-      "Never give two boxes for the same person, and never one box for two people.",
+      "You count people in photos of rooms, events and crowds.",
+      "Find every person in the LAST picture.",
+      ...WHO_COUNTS,
       "The photo is exactly 1000 x 1000 pixels. Grey bars at the edges are padding: never box them.",
       "Each box is [x_min, y_min, x_max, y_max, sure] in pixels of this 1000 x 1000 photo",
       "(0,0 is the top-left corner, 1000,1000 the bottom-right corner); sure is how sure you are",
@@ -76,7 +87,7 @@ const PeopleCounter = (() => {
       `List at most ${MAX_PEOPLE} boxes. "total" is your count of all the people in the photo,`,
       "including any too small or too hidden to box.",
       "Reply with JSON only, in exactly this shape:",
-      '{"people":[[x_min,y_min,x_max,y_max,0.95],[x_min,y_min,x_max,y_max,0.8]],"total":2}',
+      '{"people":[[x_min,y_min,x_max,y_max,0.95],[x_min,y_min,x_max,y_max,0.5]],"total":2}',
       'If there are no people, reply {"people":[],"total":0}.',
     ].join("\n");
   }
@@ -133,7 +144,7 @@ const PeopleCounter = (() => {
         continue;
       }
       const box = AiDetector.toBox(found, square);
-      if (box) boxes.push(box);
+      if (box) boxes.push(headOf(box, square));
     }
     const total = Math.round(Number(reply.total ?? reply.count));
     return {
@@ -152,14 +163,45 @@ const PeopleCounter = (() => {
   }
 
   /**
-   * Count each person once: when two boxes mostly cover the same spot (60% or more of the
-   * smaller one), it is the same person marked twice, so only one box is kept.
+   * Heads only: a box much taller than it is wide is a whole body, so it is cut down to its
+   * top (the head). Without this, one person's body box could cover, and swallow, the head
+   * of someone standing behind them. Sizes are compared in pixels, not fractions.
+   */
+  function headOf(box, square) {
+    const pw = box.w * square.w; // the box in pixels of the 1000 × 1000 photo
+    const ph = box.h * square.h;
+    if (ph <= pw * 1.8) return box;
+    const headW = pw * 0.7;
+    const headH = Math.min(ph, pw * 0.8);
+    return {
+      x: box.x + (box.w - headW / square.w) / 2,
+      y: box.y,
+      w: headW / square.w,
+      h: headH / square.h,
+    };
+  }
+
+  /**
+   * Count each person once: two boxes are the same person only when they cover the same spot
+   * AND are about the same size (a small head next to a big one is a different person).
    * Returns the boxes kept and how many repeats were dropped.
    */
-  function mergeRepeats(boxes) {
+  function samePerson(a, b) {
+    const areaA = a.w * a.h;
+    const areaB = b.w * b.h;
+    const ratio = Math.max(areaA, areaB) / Math.min(areaA, areaB);
+    const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+    const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    if (w <= 0 || h <= 0) return false;
+    const shared = w * h;
+    const iou = shared / (areaA + areaB - shared);
+    return iou >= 0.45 || (ratio <= 2.5 && overlap(a, b) >= 0.7);
+  }
+
+  function mergeRepeats(boxes, already = []) {
     const kept = [];
     for (const box of boxes) {
-      if (!kept.some((k) => overlap(k, box) >= 0.6)) kept.push(box);
+      if (![...already, ...kept].some((k) => samePerson(k, box))) kept.push(box);
     }
     return { kept, dropped: boxes.length - kept.length };
   }
@@ -281,6 +323,151 @@ const PeopleCounter = (() => {
     }
   }
 
+  /* ---------- "Look closer": search each half of the photo, zoomed in, for missed people ---------- */
+
+  /** The two overlapping halves: left and right for a wide photo, top and bottom for a tall one. */
+  function halves() {
+    const wide = photo.naturalWidth >= photo.naturalHeight;
+    return wide
+      ? [
+          { x: 0, y: 0, w: 0.56, h: 1, name: "left" },
+          { x: 0.44, y: 0, w: 0.56, h: 1, name: "right" },
+        ]
+      : [
+          { x: 0, y: 0, w: 1, h: 0.56, name: "top" },
+          { x: 0, y: 0.44, w: 1, h: 0.56, name: "bottom" },
+        ];
+  }
+
+  /** One half, enlarged to fill 1000 × 1000 (grey padding), with the counted people marked in pink. */
+  function halfPicture(part) {
+    const W = photo.naturalWidth;
+    const H = photo.naturalHeight;
+    const sw = part.w * W;
+    const sh = part.h * H;
+    const scale = 1000 / Math.max(sw, sh);
+    const dw = sw * scale;
+    const dh = sh * scale;
+    const square = { x: (1000 - dw) / 2, y: (1000 - dh) / 2, w: dw, h: dh };
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1000;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#808080";
+    ctx.fillRect(0, 0, 1000, 1000);
+    ctx.drawImage(photo, part.x * W, part.y * H, sw, sh, square.x, square.y, dw, dh);
+    ctx.strokeStyle = "#ff2bd6";
+    ctx.lineWidth = 4;
+    for (const person of counted()) {
+      const b = person.box;
+      ctx.strokeRect(
+        square.x + ((b.x - part.x) / part.w) * dw,
+        square.y + ((b.y - part.y) / part.h) * dh,
+        (b.w / part.w) * dw,
+        (b.h / part.h) * dh,
+      );
+    }
+    return { url: canvas.toDataURL("image/jpeg", 0.85), square };
+  }
+
+  function lookRequest(url, model) {
+    const request = {
+      model,
+      messages: [
+        {
+          role: "system",
+          content: [
+            "You help count people. The picture is part of a photo, enlarged.",
+            "People who are already counted have a PINK box around their head.",
+            "Find every person who does NOT have a pink box yet: people facing away, side-on, behind others,",
+            "small in the background, in the dark, or cut off by the edge.",
+            ...WHO_COUNTS,
+            "Grey bars at the edges are padding. Boxes are [x_min, y_min, x_max, y_max, sure] in pixels of",
+            "this 1000 x 1000 picture.",
+            'Reply with JSON only: {"people":[[x_min,y_min,x_max,y_max,0.8]]}. If everyone already has a',
+            'pink box, reply {"people":[]}.',
+          ].join("\n"),
+        },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Box every person without a pink box:" },
+            { type: "image_url", image_url: { url } },
+          ],
+        },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.1,
+      max_completion_tokens: 1200,
+    };
+    if (/qwen/i.test(model)) request.reasoning_effort = "none";
+    return request;
+  }
+
+  /** Send, and if Groq's per-minute limit is reached, wait for it once and try again. */
+  async function sendPatiently(request, ai, wait) {
+    try {
+      return await AiDetector.send(request, ai);
+    } catch (error) {
+      if (error.status !== 429) throw error;
+      await wait();
+      return AiDetector.send(request, ai);
+    }
+  }
+
+  async function lookCloser() {
+    if (!photo || looking) return;
+    const ai = connection();
+    if (!ready(ai)) return;
+    looking = true;
+    setAdding(false);
+    $("people-look").disabled = true;
+    $("people-busy").hidden = false;
+    let found = 0;
+    let problem = "";
+    for (const [n, part] of halves().entries()) {
+      $("people-busy").textContent = `Looking closer (${n + 1} of 2)…`;
+      try {
+        const picture = halfPicture(part);
+        const data = await sendPatiently(lookRequest(picture.url, ai.model), ai, async () => {
+          for (let s = 30; s > 0; s--) {
+            $("people-busy").textContent = `The free AI needs a short break… ${s}s`;
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+          $("people-busy").textContent = `Looking closer (${n + 1} of 2)…`;
+        });
+        const { boxes } = readPeople(data, picture.square);
+        // from this half back to the whole photo
+        const whole = boxes.map((b) => ({
+          x: part.x + b.x * part.w,
+          y: part.y + b.y * part.h,
+          w: b.w * part.w,
+          h: b.h * part.h,
+        }));
+        const { kept } = mergeRepeats(
+          whole,
+          people.filter((p) => !p.removed || p.byCheck).map((p) => p.box),
+        );
+        for (const box of kept) people.push({ box, byHand: false, removed: false, byLook: true });
+        found += kept.length;
+        // keep the numbers in reading order
+        const order = inReadingOrder(people.map((person) => person.box));
+        people = order.map((box) => people.find((person) => person.box === box));
+        render();
+      } catch (error) {
+        console.error(error);
+        problem = ` (part of the photo could not be checked: ${error.message})`;
+      }
+    }
+    looking = false;
+    $("people-look").disabled = false;
+    $("people-busy").hidden = true;
+    $("people-source").textContent =
+      (found
+        ? `Looking closer found ${plural(found, "more person", "more people")} (dotted boxes). Tap any that aren't people.`
+        : "Looking closer found nobody else.") + problem;
+    render();
+  }
+
   async function scan() {
     if (!photo) return;
     setAdding(false);
@@ -344,7 +531,10 @@ const PeopleCounter = (() => {
       const box = document.createElement("button");
       box.type = "button";
       box.className =
-        "box person" + (person.removed ? " removed" : "") + (person.byHand ? " by-hand" : "");
+        "box person" +
+        (person.removed ? " removed" : "") +
+        (person.byHand ? " by-hand" : "") +
+        (person.byLook ? " by-look" : "");
       const label = document.createElement("span");
       label.textContent = person.removed ? "✕" : String(++number);
       box.append(label);
@@ -380,6 +570,7 @@ const PeopleCounter = (() => {
     $("people-tally-removed").textContent = removed;
     $("people-tally").hidden = !photo || $("people-busy").hidden === false;
     $("people-copy").disabled = !photo;
+    $("people-look").disabled = !photo || looking || !$("people-busy").hidden;
 
     if (!photo) {
       $("people-summary").textContent = "No photo yet";
@@ -395,6 +586,9 @@ const PeopleCounter = (() => {
     let detail = total
       ? "Each person is marked once, with a number."
       : "Try a clearer photo, or add people by hand.";
+    // ask the user to double-check: the people the AI misses most
+    detail +=
+      " Please double-check: people facing away, at the back or at the edges are the easiest to miss. Use Look closer, or Add a missed person.";
     if (aiTotal > people.length + 2) {
       detail += ` The AI thinks there may be about ${aiTotal} in all: some are too small or hidden to mark.`;
     }
@@ -509,6 +703,7 @@ const PeopleCounter = (() => {
     $("people-overlay").addEventListener("click", addAt);
     $("people-add").addEventListener("click", () => setAdding(!adding));
     $("people-rescan").addEventListener("click", scan);
+    $("people-look").addEventListener("click", lookCloser);
     $("people-copy").addEventListener("click", copySummary);
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") setAdding(false);

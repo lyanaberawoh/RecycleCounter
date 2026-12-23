@@ -132,3 +132,15 @@ monitors, bags, clothes and dark shapes are not people. After the first answer, 
 picture of numbered close-ups of every box (up to 36) and asks whether each one shows a person;
 rejected boxes are greyed out (✕) and not counted, and can be tapped back. If this check fails
 (e.g. the per-minute limit), all boxes are kept.
+
+### v23: fewer missed people
+- People count whichever way they face (side-on, looking down, back of the head, headscarf or hat),
+  partly hidden, cut off at the edge or small in the background. Unsure people are still boxed
+  with a low "sure" score (≥ 0.3) and left to the second-look check.
+- Heads only: a whole-body box (taller than 1.8 × its width) is cut down to its head, so it can't
+  swallow the head of someone standing behind.
+- Two boxes are merged only if they overlap a lot (IoU ≥ 0.45), or mostly overlap and are about
+  the same size (area ratio ≤ 2.5).
+- After every count the app asks the user to double-check. **Look closer** sends each half of the
+  photo, enlarged, with the counted people marked in pink, and asks the AI for people without a box
+  (dotted boxes). If Groq's per-minute limit is hit, it waits 30 seconds and tries once more.
