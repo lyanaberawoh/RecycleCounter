@@ -358,5 +358,6 @@ const AiDetector = (() => {
     return items;
   }
 
-  return { findItems, OTHER, MAX_EXAMPLES, TYPES, SIZES };
+  // photoAsSquare, send, readReply and toBox are also used by the People Counter (people-counter.js)
+  return { findItems, OTHER, MAX_EXAMPLES, TYPES, SIZES, photoAsSquare, send, readReply, toBox };
 })();

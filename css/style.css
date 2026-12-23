@@ -152,10 +152,12 @@ button:focus-visible,
 }
 
 /* "How to use" */
-#how-to {
+#how-to,
+#people-how-to {
   margin-top: 18px;
 }
-#how-to summary {
+#how-to summary,
+#people-how-to summary {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -165,14 +167,17 @@ button:focus-visible,
   cursor: pointer;
   list-style: none;
 }
-#how-to summary::-webkit-details-marker {
+#how-to summary::-webkit-details-marker,
+#people-how-to summary::-webkit-details-marker {
   display: none;
 }
-#how-to summary::after {
+#how-to summary::after,
+#people-how-to summary::after {
   content: "▾";
   transition: transform 0.2s;
 }
-#how-to:not([open]) summary::after {
+#how-to:not([open]) summary::after,
+#people-how-to:not([open]) summary::after {
   transform: rotate(-90deg);
 }
 .steps {
@@ -242,7 +247,6 @@ button:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-top: 14px;
   font-size: 14px;
   background: #ffffff14;
   padding: 6px 12px;
@@ -294,7 +298,8 @@ button:focus-visible,
 }
 
 /* ---------- Photo mode ---------- */
-#photo-stage {
+#photo-stage,
+#people-stage {
   position: relative;
   border-radius: 16px;
   overflow: hidden;
@@ -302,23 +307,27 @@ button:focus-visible,
   border: 2px dashed var(--line);
   min-height: 260px;
 }
-#photo-stage.has-photo {
+#photo-stage.has-photo,
+#people-stage.has-photo {
   border: 0;
   background: #000;
   min-height: 0;
 }
-#photo-stage.drag-over {
+#photo-stage.drag-over,
+#people-stage.drag-over {
   border-color: var(--accent);
   border-style: solid;
 }
 
-#photo-img {
+#photo-img,
+#people-img {
   display: block;
   width: 100%;
   height: auto;
 }
 
-#photo-empty {
+#photo-empty,
+#people-empty {
   display: grid;
   place-items: center;
   text-align: center;
@@ -326,13 +335,15 @@ button:focus-visible,
   min-height: 300px;
   color: var(--muted);
 }
-#photo-empty b {
+#photo-empty b,
+#people-empty b {
   display: block;
   color: var(--ink);
   font-size: 21px;
   margin: 10px 0 4px;
 }
-#photo-empty svg {
+#photo-empty svg,
+#people-empty svg {
   width: min(260px, 70%);
   height: auto;
 }
@@ -356,11 +367,13 @@ button:focus-visible,
   height: 22px;
   margin: 0;
 }
-#photo-overlay {
+#photo-overlay,
+#people-overlay {
   position: absolute;
   inset: 0;
 }
-#photo-overlay.drawing {
+#photo-overlay.drawing,
+#people-overlay.drawing {
   cursor: crosshair;
   touch-action: none;
 }
@@ -372,7 +385,8 @@ button:focus-visible,
   pointer-events: none;
 }
 
-#photo-busy {
+#photo-busy,
+#people-busy {
   position: absolute;
   inset: 0;
   display: grid;
@@ -382,7 +396,8 @@ button:focus-visible,
   font-weight: 600;
 }
 
-#btn-add-item[aria-pressed="true"] {
+#btn-add-item[aria-pressed="true"],
+#people-add[aria-pressed="true"] {
   background: var(--accent);
   color: #fff;
   border-color: var(--accent);
@@ -448,14 +463,16 @@ button:focus-visible,
   color: var(--muted);
 }
 
-#summary {
+#summary,
+#people-summary {
   font-size: clamp(28px, 5vw, 40px);
   font-weight: 800;
   line-height: 1.1;
   margin: 4px 0 6px;
   text-wrap: balance;
 }
-#summary-detail {
+#summary-detail,
+#people-detail {
   color: var(--muted);
   margin: 0 0 16px;
 }
@@ -793,6 +810,7 @@ summary {
 }
 
 /* who found the items: AI or the phone */
+#people-source,
 #scan-source {
   margin: 4px 0 0;
   font-size: 13px;
@@ -826,4 +844,146 @@ summary {
 }
 #shared-note p {
   margin: 0 0 8px;
+}
+
+/* ---------- Tab bar: People Counter | Recycling Counter ---------- */
+.tabbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--forest);
+  color: #fff;
+  border-bottom: 1px solid #ffffff22;
+  padding: 10px max(5vw, 16px);
+  padding-top: max(10px, env(safe-area-inset-top));
+}
+.tabbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+.tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: #00000033;
+}
+.tabs [role="tab"] {
+  min-height: 42px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #d9e8bd;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.tabs [role="tab"] svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+  flex: none;
+}
+.tabs [role="tab"]:hover {
+  background: #ffffff14;
+  color: #fff;
+}
+.tabs [role="tab"][aria-selected="true"] {
+  background: var(--lime);
+  color: var(--forest);
+}
+.tabs [role="tab"]:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 1px;
+}
+@media (max-width: 420px) {
+  .tabs {
+    width: 100%;
+  }
+  .tabs [role="tab"] {
+    flex: 1;
+    padding: 0 8px;
+    font-size: 14px;
+  }
+}
+/* the header under the tab bar no longer needs its own top colour band */
+.tabbar + [role="tabpanel"] .top,
+[role="tabpanel"] .top {
+  padding-top: clamp(16px, 3vw, 34px);
+}
+
+/* ---------- People Counter ---------- */
+.box.person {
+  --c: var(--lime);
+  --c-ink: var(--forest);
+  border-width: 2.5px;
+  border-radius: 6px;
+}
+.box.person.by-hand {
+  --c: #ffffff;
+  --c-ink: var(--forest);
+  border-style: dashed;
+}
+.box.person.removed {
+  --c: #9aa58a;
+  --c-ink: #fff;
+  border-style: dashed;
+  opacity: 0.75;
+}
+.box.person span {
+  font-size: 11px;
+  padding: 1px 5px;
+}
+#people-overlay.many .box.person span {
+  font-size: 9px;
+  padding: 0 3px;
+}
+#people-overlay.drawing .box.person {
+  pointer-events: none;
+}
+.people-tally {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0 6px;
+}
+.people-tally div {
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 10px 12px;
+  border-top: 4px solid var(--lime);
+}
+.people-tally div:nth-child(2) {
+  border-top-color: var(--leaf);
+}
+.people-tally div:nth-child(3) {
+  border-top-color: #9aa58a;
+}
+.people-tally b {
+  display: block;
+  font-size: 24px;
+  line-height: 1.1;
+}
+.people-tally span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.people-about {
+  margin-top: 16px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.people-about summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+}
+.people-about p {
+  margin: 6px 0 0;
 }

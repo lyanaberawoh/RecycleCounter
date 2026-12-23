@@ -5,70 +5,334 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#28430a" />
     <title>Recycling counter</title>
+    <meta name="description" content="AI people counter and recycling counter" />
     <link rel="stylesheet" href="css/style.css" />
   </head>
   <body>
-    <!-- ============ HEADER ============ -->
-    <header class="band top">
-      <div class="wrap">
-        <h1>Recycling counter</h1>
-        <p>
-          Snap a photo of your recyclables and the app will count the plastic (PET #1 and HDPE #2),
-          aluminium cans and recyclable paper for you, with bottle sizes. Each item is found and
-          sorted by AI, so you'll need an internet connection.
-        </p>
+    <!-- ============ TAB BAR: switch between the two counters ============ -->
+    <nav class="tabbar" aria-label="Counters">
+      <div class="wrap tabbar-row">
+        <div class="tabs" role="tablist" aria-label="Choose a counter">
+          <button
+            role="tab"
+            id="tab-btn-people"
+            aria-controls="tab-people"
+            aria-selected="false"
+            tabindex="-1"
+            type="button"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="9" cy="7" r="3.2" />
+              <path d="M2.5 20c0-3.6 2.9-6.5 6.5-6.5s6.5 2.9 6.5 6.5z" />
+              <circle cx="17" cy="8" r="2.6" opacity=".7" />
+              <path d="M16 13.4c3.2.2 5.5 2.8 5.5 6.6h-4.6c0-2.6-.3-4.8-.9-6.6z" opacity=".7" />
+            </svg>
+            People Counter
+          </button>
+          <button
+            role="tab"
+            id="tab-btn-recycling"
+            aria-controls="tab-recycling"
+            aria-selected="true"
+            type="button"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 2h6v2.2l1.6 2.3V21a1 1 0 0 1-1 1H8.4a1 1 0 0 1-1-1V6.5L9 4.2z" />
+            </svg>
+            Recycling Counter
+          </button>
+        </div>
         <div id="status" role="status"><i></i><span>Connecting</span></div>
-
-        <!-- How to use: open for first-time users; the app remembers if someone folds it away -->
-        <details id="how-to" open>
-          <summary>How to use</summary>
-          <ol class="steps">
-            <li>
-              <b>Lay the items out</b>
-              Put them on a plain surface, apart from each other, in good light without strong
-              shadows.
-            </li>
-            <li>
-              <b>Take a photo</b>
-              Tap <i>Take photo</i> (or <i>Choose photo</i>) and shoot from above, with every item
-              in the frame.
-            </li>
-            <li>
-              <b>Check the results</b>
-              Each item gets a coloured box and label. Tap a wrong box to fix it or remove it, and
-              use
-              <i>Add a missed item</i> for anything the AI skipped.
-            </li>
-            <li>
-              <b>Confirm and save</b>
-              Tap <i>Yes, these are right</i> to help the AI learn, then <i>Copy summary</i> or
-              <i>Download CSV</i> to keep the count.
-            </li>
-          </ol>
-        </details>
       </div>
-    </header>
+    </nav>
 
-    <main class="band">
-      <div class="wrap main">
-        <!-- ============ LEFT: PHOTO ============ -->
-        <section>
-          <!-- Photo mode -->
-          <div id="photo-mode">
+    <!-- ================================================================
+         TAB 1: RECYCLING COUNTER (unchanged from v20)
+         ================================================================ -->
+    <div id="tab-recycling" role="tabpanel" aria-labelledby="tab-btn-recycling">
+      <!-- ============ HEADER ============ -->
+      <header class="band top">
+        <div class="wrap">
+          <h1>Recycling counter</h1>
+          <p>
+            Snap a photo of your recyclables and the app will count the plastic (PET #1 and HDPE
+            #2), aluminium cans and recyclable paper for you, with bottle sizes. Each item is found
+            and sorted by AI, so you'll need an internet connection.
+          </p>
+
+          <!-- How to use: open for first-time users; the app remembers if someone folds it away -->
+          <details id="how-to" open>
+            <summary>How to use</summary>
+            <ol class="steps">
+              <li>
+                <b>Lay the items out</b>
+                Put them on a plain surface, apart from each other, in good light without strong
+                shadows.
+              </li>
+              <li>
+                <b>Take a photo</b>
+                Tap <i>Take photo</i> (or <i>Choose photo</i>) and shoot from above, with every item
+                in the frame.
+              </li>
+              <li>
+                <b>Check the results</b>
+                Each item gets a coloured box and label. Tap a wrong box to fix it or remove it, and
+                use
+                <i>Add a missed item</i> for anything the AI skipped.
+              </li>
+              <li>
+                <b>Confirm and save</b>
+                Tap <i>Yes, these are right</i> to help the AI learn, then <i>Copy summary</i> or
+                <i>Download CSV</i> to keep the count.
+              </li>
+            </ol>
+          </details>
+        </div>
+      </header>
+
+      <main class="band">
+        <div class="wrap main">
+          <!-- ============ LEFT: PHOTO ============ -->
+          <section>
+            <!-- Photo mode -->
+            <div id="photo-mode">
+              <div class="actions">
+                <label class="btn primary">
+                  Take photo
+                  <input id="input-take-photo" type="file" accept="image/*" capture="environment" />
+                </label>
+                <label class="btn">
+                  Choose photo
+                  <input id="input-choose-photo" type="file" accept="image/*" />
+                </label>
+                <button id="btn-webcam" type="button" hidden>Use webcam</button>
+              </div>
+
+              <div id="photo-stage">
+                <div id="photo-empty">
+                  <div>
+                    <svg viewBox="0 0 260 130" aria-hidden="true">
+                      <rect
+                        x="4"
+                        y="4"
+                        width="252"
+                        height="122"
+                        rx="14"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-opacity=".35"
+                        stroke-width="2"
+                        stroke-dasharray="6 6"
+                      />
+                      <g fill="#1f7fc4">
+                        <rect x="30" y="38" width="26" height="62" rx="9" />
+                        <rect x="37" y="26" width="12" height="14" rx="3" />
+                      </g>
+                      <g fill="#1f7fc4" opacity=".75">
+                        <rect x="84" y="44" width="24" height="56" rx="9" />
+                        <rect x="90" y="33" width="12" height="13" rx="3" />
+                      </g>
+                      <g fill="#e8a20c">
+                        <rect x="138" y="58" width="28" height="42" rx="5" />
+                        <rect x="180" y="52" width="28" height="48" rx="5" />
+                      </g>
+                      <g fill="#7b4425">
+                        <path d="M220 62h24l8 8v30h-32z" />
+                      </g>
+                    </svg>
+                    <b>Lay the items apart, then take a photo</b>
+                    Plain background, shot from above, items not touching. You can also drop or
+                    paste a photo here.
+                  </div>
+                </div>
+                <img id="photo-img" alt="Your photo with each found item boxed" hidden />
+                <!-- "Show what the app sees": tints everything counted as not-table -->
+                <div id="photo-overlay" hidden>
+                  <div id="draw-preview" hidden></div>
+                </div>
+                <div id="photo-busy" hidden>Finding items…</div>
+              </div>
+
+              <div class="tools" id="photo-tools" hidden>
+                <button id="btn-add-item" type="button" aria-pressed="false">
+                  Add a missed item
+                </button>
+                <button id="btn-rescan" type="button">Scan again</button>
+              </div>
+              <p class="tip" id="photo-tip" hidden>
+                Tap a box to fix its label or remove it. To add an item that was missed, press "Add
+                a missed item" and drag a box around it.
+              </p>
+            </div>
+          </section>
+
+          <!-- ============ RIGHT: RESULTS ============ -->
+          <section class="results" aria-live="polite">
+            <div class="label" id="results-label">In this photo</div>
+            <div id="summary">No photo yet</div>
+            <p id="summary-detail">Counts appear here after you take a photo.</p>
+            <p id="scan-source" role="status"></p>
+
+            <!-- one coloured total per class + "Not sure", filled in by app.js -->
+            <div class="tally" id="tally"></div>
+
+            <!-- each category's share of the items found: a bar and a key, filled in by app.js -->
+            <div id="breakdown" hidden>
+              <div class="share-bar" id="share-bar" role="img"></div>
+              <ul class="share-key" id="share-key"></ul>
+              <ul class="type-detail" id="type-detail" hidden></ul>
+            </div>
+
+            <!-- Ask the user to check the result: confirmed and corrected items become examples -->
+            <div id="feedback" hidden>
+              <p>
+                <b>Are these right?</b>
+                <span id="feedback-hint">
+                  Tap any wrong item to fix it, and remove boxes that aren't items. Then confirm,
+                  and the AI learns from them.
+                </span>
+              </p>
+              <button id="btn-confirm" class="primary" type="button">Yes, these are right</button>
+              <span id="feedback-note" role="status"></span>
+              <div id="shared-note" hidden>
+                <p>
+                  Your corrections are shared anonymously, so the AI improves for everyone. Use
+                  <b>Other</b> for real items that aren't recyclable, and <b>Remove</b> for boxes on
+                  something that isn't an item.
+                </p>
+                <label class="check" for="setting-share-pictures">
+                  <input id="setting-share-pictures" type="checkbox" />
+                  <span>Also share a small picture of each item I correct</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="export" id="export" hidden>
+              <button id="btn-copy" type="button">Copy summary</button>
+              <button id="btn-csv" type="button">Download CSV</button>
+              <span id="export-note" role="status"></span>
+            </div>
+
+            <ul id="item-list"></ul>
+
+            <!-- How the app reaches the AI. Hidden when js/config.js has a connection -->
+            <details id="ai-panel">
+              <summary>AI settings: <span id="ai-state">not connected</span></summary>
+              <div class="setting">
+                <label for="setting-ai-key"><span>Groq API key</span></label>
+                <p>
+                  Free from console.groq.com/keys. Saved on this device only. Don't use this on a
+                  shared computer: use a server address instead.
+                </p>
+                <input
+                  id="setting-ai-key"
+                  class="text"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Paste your key"
+                />
+              </div>
+              <div class="setting">
+                <label for="setting-ai-model"><span>Model</span></label>
+                <input id="setting-ai-model" class="text" type="text" spellcheck="false" />
+              </div>
+              <div class="setting">
+                <label for="setting-ai-server"><span>Server address (optional)</span></label>
+                <p>
+                  For a public website: your own small server that holds the key (see
+                  tools/groq-proxy-worker.js). When set, the key above is not used.
+                </p>
+                <input
+                  id="setting-ai-server"
+                  class="text"
+                  type="url"
+                  spellcheck="false"
+                  placeholder="https://….workers.dev"
+                />
+              </div>
+              <div class="learn-buttons">
+                <button id="btn-ai-save" class="primary" type="button">Save and scan again</button>
+                <button id="btn-ai-forget" type="button">Forget key</button>
+              </div>
+              <p class="tip" id="ai-note" role="status"></p>
+            </details>
+
+            <details>
+              <summary>Settings</summary>
+              <div class="setting">
+                <label for="setting-threshold">
+                  <span>Say "not sure" below</span><output id="setting-threshold-value">70%</output>
+                </label>
+                <p>
+                  Items the AI is less sure about are counted as "not sure" until you check them.
+                </p>
+                <input id="setting-threshold" type="range" min="50" max="95" step="5" value="70" />
+              </div>
+            </details>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <!-- ================================================================
+         TAB 2: PEOPLE COUNTER (js/people-counter.js)
+         ================================================================ -->
+    <div id="tab-people" role="tabpanel" aria-labelledby="tab-btn-people" hidden>
+      <header class="band top">
+        <div class="wrap">
+          <h1>People counter</h1>
+          <p>
+            Snap a photo of a room or a crowd and the AI will find and count every person in it.
+            Everyone is counted the same way: the app doesn't guess anyone's gender, age or
+            identity, and the photo is not saved.
+          </p>
+
+          <details id="people-how-to" open>
+            <summary>How to use</summary>
+            <ol class="steps">
+              <li>
+                <b>Get everyone in the frame</b>
+                Stand back, or higher up, so every person is in the photo. Faces don't need to be
+                visible.
+              </li>
+              <li>
+                <b>Take a photo</b>
+                Tap <i>Take photo</i> (or <i>Choose photo</i>). Good light and a steady hand help
+                with people far away.
+              </li>
+              <li>
+                <b>Check the count</b>
+                Each person gets one numbered box on their head. Tap a box that isn't a person to
+                stop counting it, and use <i>Add a missed person</i> for anyone the AI skipped.
+              </li>
+              <li>
+                <b>Keep the count</b>
+                Tap <i>Copy summary</i> to paste the total into a message or a report.
+              </li>
+            </ol>
+          </details>
+        </div>
+      </header>
+
+      <main class="band">
+        <div class="wrap main">
+          <!-- ============ LEFT: PHOTO ============ -->
+          <section>
             <div class="actions">
               <label class="btn primary">
                 Take photo
-                <input id="input-take-photo" type="file" accept="image/*" capture="environment" />
+                <input id="people-take-photo" type="file" accept="image/*" capture="environment" />
               </label>
               <label class="btn">
                 Choose photo
-                <input id="input-choose-photo" type="file" accept="image/*" />
+                <input id="people-choose-photo" type="file" accept="image/*" />
               </label>
-              <button id="btn-webcam" type="button" hidden>Use webcam</button>
+              <button id="people-webcam" type="button" hidden>Use webcam</button>
             </div>
 
-            <div id="photo-stage">
-              <div id="photo-empty">
+            <div id="people-stage" class="stage">
+              <div id="people-empty" class="stage-empty">
                 <div>
                   <svg viewBox="0 0 260 130" aria-hidden="true">
                     <rect
@@ -83,153 +347,82 @@
                       stroke-width="2"
                       stroke-dasharray="6 6"
                     />
-                    <g fill="#1f7fc4">
-                      <rect x="30" y="38" width="26" height="62" rx="9" />
-                      <rect x="37" y="26" width="12" height="14" rx="3" />
+                    <g fill="#507b00">
+                      <circle cx="62" cy="52" r="15" />
+                      <path d="M34 108c0-16 12-28 28-28s28 12 28 28z" />
                     </g>
-                    <g fill="#1f7fc4" opacity=".75">
-                      <rect x="84" y="44" width="24" height="56" rx="9" />
-                      <rect x="90" y="33" width="12" height="13" rx="3" />
+                    <g fill="#95c22b">
+                      <circle cx="130" cy="46" r="16" />
+                      <path d="M100 108c0-17 13-30 30-30s30 13 30 30z" />
                     </g>
-                    <g fill="#e8a20c">
-                      <rect x="138" y="58" width="28" height="42" rx="5" />
-                      <rect x="180" y="52" width="28" height="48" rx="5" />
+                    <g fill="#507b00" opacity=".75">
+                      <circle cx="198" cy="54" r="14" />
+                      <path d="M172 108c0-15 12-26 26-26s26 11 26 26z" />
                     </g>
-                    <g fill="#7b4425">
-                      <path d="M220 62h24l8 8v30h-32z" />
+                    <g fill="none" stroke="#a7d930" stroke-width="3">
+                      <rect x="110" y="26" width="40" height="40" rx="7" />
                     </g>
                   </svg>
-                  <b>Lay the items apart, then take a photo</b>
-                  Plain background, shot from above, items not touching. You can also drop or paste
-                  a photo here.
+                  <b>Take a photo of the room or crowd</b>
+                  Every person should be in the frame. You can also drop or paste a photo here.
                 </div>
               </div>
-              <img id="photo-img" alt="Your photo with each found item boxed" hidden />
-              <!-- "Show what the app sees": tints everything counted as not-table -->
-              <div id="photo-overlay" hidden>
-                <div id="draw-preview" hidden></div>
-              </div>
-              <div id="photo-busy" hidden>Finding items…</div>
+              <img id="people-img" alt="Your photo with each person marked" hidden />
+              <div id="people-overlay" class="overlay" hidden></div>
+              <div id="people-busy" class="busy" hidden>Counting people…</div>
             </div>
 
-            <div class="tools" id="photo-tools" hidden>
-              <button id="btn-add-item" type="button" aria-pressed="false">
-                Add a missed item
+            <div class="tools" id="people-tools" hidden>
+              <button id="people-add" type="button" aria-pressed="false">
+                Add a missed person
               </button>
-              <button id="btn-rescan" type="button">Scan again</button>
+              <button id="people-rescan" type="button">Scan again</button>
             </div>
-            <p class="tip" id="photo-tip" hidden>
-              Tap a box to fix its label or remove it. To add an item that was missed, press "Add a
-              missed item" and drag a box around it.
+            <p class="tip" id="people-tip" hidden>
+              Tap a box that isn't a person to stop counting it (tap it again to undo). To add
+              someone the AI missed, press "Add a missed person" and tap on them.
             </p>
-          </div>
-        </section>
+          </section>
 
-        <!-- ============ RIGHT: RESULTS ============ -->
-        <section class="results" aria-live="polite">
-          <div class="label" id="results-label">In this photo</div>
-          <div id="summary">No photo yet</div>
-          <p id="summary-detail">Counts appear here after you take a photo.</p>
-          <p id="scan-source" role="status"></p>
-
-          <!-- one coloured total per class + "Not sure", filled in by app.js -->
-          <div class="tally" id="tally"></div>
-
-          <!-- each category's share of the items found: a bar and a key, filled in by app.js -->
-          <div id="breakdown" hidden>
-            <div class="share-bar" id="share-bar" role="img"></div>
-            <ul class="share-key" id="share-key"></ul>
-            <ul class="type-detail" id="type-detail" hidden></ul>
-          </div>
-
-          <!-- Ask the user to check the result: confirmed and corrected items become examples -->
-          <div id="feedback" hidden>
-            <p>
-              <b>Are these right?</b>
-              <span id="feedback-hint">
-                Tap any wrong item to fix it, and remove boxes that aren't items. Then confirm, and
-                the AI learns from them.
-              </span>
+          <!-- ============ RIGHT: RESULT ============ -->
+          <section class="results" aria-live="polite">
+            <div class="label">In this photo</div>
+            <div id="people-summary" class="summary">No photo yet</div>
+            <p id="people-detail" class="summary-detail">
+              The number of people appears here after you take a photo.
             </p>
-            <button id="btn-confirm" class="primary" type="button">Yes, these are right</button>
-            <span id="feedback-note" role="status"></span>
-            <div id="shared-note" hidden>
+            <p id="people-source" class="scan-source" role="status"></p>
+
+            <div class="people-tally" id="people-tally" hidden>
+              <div><b id="people-tally-ai">0</b><span>found by AI</span></div>
+              <div><b id="people-tally-added">0</b><span>added by you</span></div>
+              <div><b id="people-tally-removed">0</b><span>not counted</span></div>
+            </div>
+
+            <div class="tools">
+              <button id="people-copy" type="button" disabled>Copy summary</button>
+            </div>
+
+            <details class="people-about">
+              <summary>How the counting works</summary>
               <p>
-                Your corrections are shared anonymously, so the AI improves for everyone. Use
-                <b>Other</b> for real items that aren't recyclable, and <b>Remove</b> for boxes on
-                something that isn't an item.
+                The AI marks one box on each person's head, because heads hardly overlap even in a
+                crowd. If two boxes cover the same spot, they are merged, so nobody is counted
+                twice. People on posters, screens or in mirrors are not counted.
               </p>
-              <label class="check" for="setting-share-pictures">
-                <input id="setting-share-pictures" type="checkbox" />
-                <span>Also share a small picture of each item I correct</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="export" id="export" hidden>
-            <button id="btn-copy" type="button">Copy summary</button>
-            <button id="btn-csv" type="button">Download CSV</button>
-            <span id="export-note" role="status"></span>
-          </div>
-
-          <ul id="item-list"></ul>
-
-          <!-- How the app reaches the AI. Hidden when js/config.js has a connection -->
-          <details id="ai-panel">
-            <summary>AI settings: <span id="ai-state">not connected</span></summary>
-            <div class="setting">
-              <label for="setting-ai-key"><span>Groq API key</span></label>
               <p>
-                Free from console.groq.com/keys. Saved on this device only. Don't use this on a
-                shared computer: use a server address instead.
+                Very large or far-away crowds are harder: if the AI thinks there are more people
+                than it could mark, it says so under the total.
               </p>
-              <input
-                id="setting-ai-key"
-                class="text"
-                type="password"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="Paste your key"
-              />
-            </div>
-            <div class="setting">
-              <label for="setting-ai-model"><span>Model</span></label>
-              <input id="setting-ai-model" class="text" type="text" spellcheck="false" />
-            </div>
-            <div class="setting">
-              <label for="setting-ai-server"><span>Server address (optional)</span></label>
               <p>
-                For a public website: your own small server that holds the key (see
-                tools/groq-proxy-worker.js). When set, the key above is not used.
+                Photos of people are only sent to the AI to be counted. They are not saved, and they
+                are not added to the Recycling Counter's shared corrections.
               </p>
-              <input
-                id="setting-ai-server"
-                class="text"
-                type="url"
-                spellcheck="false"
-                placeholder="https://….workers.dev"
-              />
-            </div>
-            <div class="learn-buttons">
-              <button id="btn-ai-save" class="primary" type="button">Save and scan again</button>
-              <button id="btn-ai-forget" type="button">Forget key</button>
-            </div>
-            <p class="tip" id="ai-note" role="status"></p>
-          </details>
-
-          <details>
-            <summary>Settings</summary>
-            <div class="setting">
-              <label for="setting-threshold">
-                <span>Say "not sure" below</span><output id="setting-threshold-value">70%</output>
-              </label>
-              <p>Items the AI is less sure about are counted as "not sure" until you check them.</p>
-              <input id="setting-threshold" type="range" min="50" max="95" step="5" value="70" />
-            </div>
-          </details>
-        </section>
-      </div>
-    </main>
+            </details>
+          </section>
+        </div>
+      </main>
+    </div>
 
     <!-- ============ FIX-AN-ITEM BAR ============ -->
     <div id="editor" role="dialog" aria-label="Fix this item" hidden>
@@ -804,7 +997,8 @@ const AiDetector = (() => {
     return items;
   }
 
-  return { findItems, OTHER, MAX_EXAMPLES, TYPES, SIZES };
+  // photoAsSquare, send, readReply and toBox are also used by the People Counter (people-counter.js)
+  return { findItems, OTHER, MAX_EXAMPLES, TYPES, SIZES, photoAsSquare, send, readReply, toBox };
 })();
 
 </script>
@@ -898,7 +1092,7 @@ window.APP_CONFIG = {
   const BACKGROUND = { name: "Table?", colour: "#8b9479", ink: "#ffffff", text: "#5b6a45" };
   const OTHER_KEY = "other"; // the user's choice "Other" when fixing an item
   const OTHER_ITEM = { name: "Other", colour: "#5b6a45", ink: "#ffffff", text: "#5b6a45" }; // AI: not recyclable here
-  const APP_VERSION = "v20"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
+  const APP_VERSION = "v21"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -1911,6 +2105,7 @@ window.APP_CONFIG = {
   }
   stage.addEventListener("drop", (e) => loadPhotoFile(e.dataTransfer.files[0]));
   document.addEventListener("paste", (e) => {
+    if ($("tab-recycling").hidden) return; // the People Counter tab handles its own photos
     const file = [...(e.clipboardData?.items || [])].find((i) => i.kind === "file");
     if (file) loadPhotoFile(file.getAsFile());
   });
@@ -1973,7 +2168,8 @@ window.APP_CONFIG = {
     window.isSecureContext &&
     navigator.mediaDevices?.getUserMedia &&
     !matchMedia("(pointer: coarse)").matches;
-  if (canUseWebcam) $("btn-webcam").hidden = false;
+  if (canUseWebcam) $("btn-webcam").hidden = $("people-webcam").hidden = false;
+  $("people-webcam").addEventListener("click", () => $("btn-webcam").click());
 
   $("btn-webcam").addEventListener("click", async () => {
     try {
@@ -2004,7 +2200,10 @@ window.APP_CONFIG = {
     canvas.toBlob(
       (blob) => {
         closeWebcam();
-        loadPhotoFile(new File([blob], "webcam.jpg", { type: "image/jpeg" }));
+        const file = new File([blob], "webcam.jpg", { type: "image/jpeg" });
+        // the webcam is shared by both tabs: the photo goes to the tab that is open
+        if ($("tab-people").hidden) loadPhotoFile(file);
+        else PeopleCounter.loadPhotoFile(file);
       },
       "image/jpeg",
       0.92,
@@ -2014,6 +2213,453 @@ window.APP_CONFIG = {
   // go!
   console.info(`Recycling counter ${APP_VERSION}`);
   init();
+})();
+
+</script>
+    <script>
+/* =========================================================
+   people-counter.js – the People Counter tab
+   ---------------------------------------------------------
+   Counts the people in a photo of a room or a crowd, with the same
+   Groq vision model and Cloudflare worker as the Recycling Counter.
+
+   How each person is counted once:
+     1. The AI is asked for ONE box per person, around the head
+        (heads hardly overlap, even in a crowd, unlike whole bodies).
+     2. Boxes that cover the same spot are merged (see mergeRepeats),
+        in case the AI marks one person twice.
+     3. The user can tap a box to stop counting it, or add a person
+        the AI missed.
+
+   Everyone is counted the same way: the AI is not asked about anyone's
+   gender, age or identity, and photos of people are never saved or
+   sent to the shared-learning database.
+   ========================================================= */
+
+const PeopleCounter = (() => {
+  const $ = (id) => document.getElementById(id);
+  const OUTPUT_TOKENS = 3000; // room for about 150 short boxes
+  const MAX_PEOPLE = 150;
+
+  let photo = null; // the loaded <img>
+  let people = []; // [{ box: {x, y, w, h} in 0–1, byHand, removed }]
+  let aiTotal = 0; // the AI's own count, which may include people too small to box
+  let adding = false;
+
+  /* ---------- the AI connection: the same one the Recycling Counter uses ---------- */
+
+  function connection() {
+    const config = window.APP_CONFIG || {};
+    const ai = {
+      serverUrl: (config.aiServerUrl || "").trim(),
+      apiKey: (config.groqApiKey || "").trim(),
+      model: (config.aiModel || "").trim() || "qwen/qwen3.8-27b",
+    };
+    const builtIn = Boolean(ai.serverUrl || ai.apiKey);
+    if (!builtIn || new URLSearchParams(location.search).has("settings")) {
+      try {
+        Object.assign(ai, JSON.parse(localStorage.getItem("recycling-ai-groq") || "{}"));
+      } catch (error) {
+        // no saved settings
+      }
+    }
+    if (ai.serverUrl) ai.apiKey = "";
+    return ai;
+  }
+  const ready = (ai) => Boolean((ai.serverUrl || ai.apiKey) && ai.model);
+
+  /* ---------- asking the AI ---------- */
+
+  function instructions() {
+    return [
+      "You count people in photos of rooms and crowds.",
+      "Find EVERY person in the LAST picture: adults and children; standing, sitting or lying down;",
+      "facing the camera, side-on or seen from behind; near or far; partly hidden behind other people or things.",
+      "Count everyone in exactly the same way. Do not judge or mention anyone's gender, age, race or identity.",
+      "Do NOT count people who are only pictures: posters, screens, photos, paintings, statues, mannequins, dolls, reflections in mirrors or windows.",
+      "Give ONE box per person, tightly around their HEAD (head and hair).",
+      "If a person's head cannot be seen, box the part of them that can be seen.",
+      "Never give two boxes for the same person, and never one box for two people.",
+      "The photo is exactly 1000 x 1000 pixels. Grey bars at the edges are padding: never box them.",
+      "Each box is [x_min, y_min, x_max, y_max] in pixels of this 1000 x 1000 photo",
+      "(0,0 is the top-left corner, 1000,1000 the bottom-right corner).",
+      `List at most ${MAX_PEOPLE} boxes. "total" is your count of all the people in the photo,`,
+      "including any too small or too hidden to box.",
+      "Reply with JSON only, in exactly this shape:",
+      '{"people":[[x_min,y_min,x_max,y_max],[x_min,y_min,x_max,y_max]],"total":2}',
+      'If there are no people, reply {"people":[],"total":0}.',
+    ].join("\n");
+  }
+
+  function buildRequest(photoUrl, model) {
+    const request = {
+      model,
+      messages: [
+        { role: "system", content: instructions() },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Find and box every person in this photo:" },
+            { type: "image_url", image_url: { url: photoUrl } },
+          ],
+        },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.1,
+      max_completion_tokens: OUTPUT_TOKENS,
+    };
+    if (/qwen/i.test(model)) request.reasoning_effort = "none";
+    return request;
+  }
+
+  /** The reply's boxes, in fractions of the photo, and the AI's own total. */
+  function readPeople(data, square) {
+    let reply;
+    const text = String(data?.choices?.[0]?.message?.content || "")
+      .replace(/<think>[\s\S]*?<\/think>/g, "")
+      .trim()
+      .replace(/^```(?:json)?\s*|\s*```$/g, "");
+    try {
+      reply = JSON.parse(text);
+    } catch (error) {
+      const match = text.match(/\{[\s\S]*\}/);
+      try {
+        reply = JSON.parse(match ? match[0] : "");
+      } catch (again) {
+        throw new Error("the AI's reply was not readable");
+      }
+    }
+    const list = Array.isArray(reply) ? reply : reply.people || reply.items || [];
+    const boxes = [];
+    for (const entry of list.slice(0, MAX_PEOPLE + 20)) {
+      // accept [x1, y1, x2, y2] or { bbox_2d: [...] }
+      const found = Array.isArray(entry) ? { bbox_2d: entry } : entry;
+      const box = AiDetector.toBox(found, square);
+      if (box) boxes.push(box);
+    }
+    const total = Math.round(Number(reply.total ?? reply.count));
+    return { boxes, total: Number.isFinite(total) && total >= 0 ? total : boxes.length };
+  }
+
+  /** How much two boxes overlap: shared area ÷ the smaller box's area (0–1). */
+  function overlap(a, b) {
+    const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+    const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    if (w <= 0 || h <= 0) return 0;
+    return (w * h) / Math.min(a.w * a.h, b.w * b.h);
+  }
+
+  /**
+   * Count each person once: when two boxes mostly cover the same spot (60% or more of the
+   * smaller one), it is the same person marked twice, so only one box is kept.
+   * Returns the boxes kept and how many repeats were dropped.
+   */
+  function mergeRepeats(boxes) {
+    const kept = [];
+    for (const box of boxes) {
+      if (!kept.some((k) => overlap(k, box) >= 0.6)) kept.push(box);
+    }
+    return { kept, dropped: boxes.length - kept.length };
+  }
+
+  /**
+   * Reading order: row by row from the top, left to right within a row, so the numbers are
+   * easy to follow. A person joins the current row when their head is less than about two
+   * thirds of a head's height lower than the row's first person.
+   */
+  function inReadingOrder(boxes) {
+    const heights = boxes.map((b) => b.h).sort((a, b) => a - b);
+    const gap = 0.65 * (heights[Math.floor(heights.length / 2)] || 0.1);
+    const middle = (b) => b.y + b.h / 2;
+    const rows = [];
+    for (const box of [...boxes].sort((a, b) => middle(a) - middle(b))) {
+      const row = rows.at(-1);
+      if (row && middle(box) - middle(row[0]) < gap) row.push(box);
+      else rows.push([box]);
+    }
+    return rows.flatMap((row) => row.sort((a, b) => a.x - b.x));
+  }
+
+  async function scan() {
+    if (!photo) return;
+    setAdding(false);
+    people = [];
+    aiTotal = 0;
+    $("people-source").textContent = "";
+    render();
+    const ai = connection();
+    if (!ready(ai)) {
+      $("people-source").textContent = "The AI is not connected yet (see config.js).";
+      return;
+    }
+    $("people-busy").hidden = false;
+    let note = "";
+    try {
+      const square = AiDetector.photoAsSquare(photo, photo.naturalWidth, photo.naturalHeight);
+      const data = await AiDetector.send(buildRequest(square.url, ai.model), ai);
+      const { boxes, total } = readPeople(data, square);
+      const { kept, dropped } = mergeRepeats(boxes);
+      people = inReadingOrder(kept).map((box) => ({ box, byHand: false, removed: false }));
+      aiTotal = total;
+      if (dropped)
+        note = `${dropped} repeated ${dropped === 1 ? "box was" : "boxes were"} merged, so nobody is counted twice.`;
+    } catch (error) {
+      console.error(error);
+      note = `The AI could not count this photo: ${error.message}.`;
+    }
+    $("people-busy").hidden = true;
+    $("people-source").textContent = note;
+    render();
+  }
+
+  /* ---------- showing the result ---------- */
+
+  const counted = () => people.filter((p) => !p.removed);
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+  function render() {
+    const overlay = $("people-overlay");
+    overlay.replaceChildren();
+    overlay.classList.toggle("many", people.length > 40); // small labels in big crowds
+    let number = 0;
+    people.forEach((person, index) => {
+      const box = document.createElement("button");
+      box.type = "button";
+      box.className =
+        "box person" + (person.removed ? " removed" : "") + (person.byHand ? " by-hand" : "");
+      const label = document.createElement("span");
+      label.textContent = person.removed ? "✕" : String(++number);
+      box.append(label);
+      box.setAttribute(
+        "aria-label",
+        person.removed
+          ? "Not counted. Tap to count this person again"
+          : `Person ${number}${person.byHand ? " (added by you)" : ""}. Tap if this is not a person`,
+      );
+      Object.assign(box.style, {
+        left: `${person.box.x * 100}%`,
+        top: `${person.box.y * 100}%`,
+        width: `${person.box.w * 100}%`,
+        height: `${person.box.h * 100}%`,
+      });
+      if (person.box.y < 0.05) box.classList.add("label-below");
+      box.addEventListener("click", (event) => {
+        if (adding) return; // in add mode, a tap adds a person instead
+        event.stopPropagation();
+        if (person.byHand)
+          people.splice(index, 1); // undo an added person
+        else person.removed = !person.removed;
+        render();
+      });
+      overlay.append(box);
+    });
+
+    const total = counted().length;
+    const byHand = people.filter((p) => p.byHand).length;
+    const removed = people.filter((p) => p.removed).length;
+    $("people-tally-ai").textContent = people.length - byHand;
+    $("people-tally-added").textContent = byHand;
+    $("people-tally-removed").textContent = removed;
+    $("people-tally").hidden = !photo || $("people-busy").hidden === false;
+    $("people-copy").disabled = !photo;
+
+    if (!photo) {
+      $("people-summary").textContent = "No photo yet";
+      $("people-detail").textContent = "The number of people appears here after you take a photo.";
+      return;
+    }
+    if (!$("people-busy").hidden) {
+      $("people-summary").textContent = "Counting…";
+      $("people-detail").textContent = "The AI is looking for every person in the photo.";
+      return;
+    }
+    $("people-summary").textContent = total ? plural(total, "person", "people") : "No people found";
+    let detail = total
+      ? "Each person is marked once, with a number."
+      : "Try a clearer photo, or add people by hand.";
+    if (aiTotal > people.length + 2) {
+      detail += ` The AI thinks there may be about ${aiTotal} in all: some are too small or hidden to mark.`;
+    }
+    $("people-detail").textContent = detail;
+  }
+
+  function summaryText() {
+    const total = counted().length;
+    const byHand = people.filter((p) => p.byHand).length;
+    const removed = people.filter((p) => p.removed).length;
+    const lines = [`People counter: ${plural(total, "person", "people")} in this photo`];
+    if (byHand || removed) {
+      lines.push(
+        `(AI found ${people.length - byHand}; ${byHand} added and ${removed} removed by hand)`,
+      );
+    }
+    lines.push(`Counted ${new Date().toLocaleString()}`);
+    return lines.join("\n");
+  }
+
+  async function copySummary() {
+    const button = $("people-copy");
+    try {
+      await navigator.clipboard.writeText(summaryText());
+      button.textContent = "Copied";
+    } catch (error) {
+      button.textContent = "Couldn't copy";
+    }
+    setTimeout(() => (button.textContent = "Copy summary"), 1600);
+  }
+
+  /* ---------- adding a missed person: tap on them ---------- */
+
+  function setAdding(on) {
+    adding = on;
+    $("people-add").setAttribute("aria-pressed", String(on));
+    $("people-add").textContent = on
+      ? "Tap on the person (tap here to stop)"
+      : "Add a missed person";
+    $("people-overlay").classList.toggle("drawing", on);
+  }
+
+  function addAt(event) {
+    if (!adding) return;
+    const rect = $("people-overlay").getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width;
+    const y = (event.clientY - rect.top) / rect.height;
+    // the new box is the size of a typical head in this photo
+    const ws = people.map((p) => p.box.w).sort((a, b) => a - b);
+    const hs = people.map((p) => p.box.h).sort((a, b) => a - b);
+    const w = ws[Math.floor(ws.length / 2)] || 0.06;
+    const h = hs[Math.floor(hs.length / 2)] || (w * rect.width) / rect.height;
+    const box = {
+      x: Math.max(0, Math.min(1 - w, x - w / 2)),
+      y: Math.max(0, Math.min(1 - h, y - h / 2)),
+      w,
+      h,
+    };
+    people.push({ box, byHand: true, removed: false });
+    render();
+  }
+
+  /* ---------- loading a photo ---------- */
+
+  function loadPhotoFile(file) {
+    if (!file || !file.type.startsWith("image/")) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      if (photo) URL.revokeObjectURL(photo.src);
+      photo = img;
+      $("people-img").src = url;
+      $("people-img").hidden = false;
+      $("people-overlay").hidden = false;
+      $("people-empty").hidden = true;
+      $("people-stage").classList.add("has-photo");
+      $("people-tools").hidden = false;
+      $("people-tip").hidden = false;
+      scan();
+    };
+    img.onerror = () =>
+      ($("people-source").textContent = "That file could not be opened as an image.");
+    img.src = url;
+  }
+
+  function start() {
+    for (const id of ["people-take-photo", "people-choose-photo"]) {
+      $(id).addEventListener("change", (e) => {
+        loadPhotoFile(e.target.files[0]);
+        e.target.value = "";
+      });
+    }
+    const stage = $("people-stage");
+    for (const name of ["dragenter", "dragover"]) {
+      stage.addEventListener(name, (e) => {
+        e.preventDefault();
+        stage.classList.add("drag-over");
+      });
+    }
+    for (const name of ["dragleave", "drop"]) {
+      stage.addEventListener(name, (e) => {
+        e.preventDefault();
+        stage.classList.remove("drag-over");
+      });
+    }
+    stage.addEventListener("drop", (e) => loadPhotoFile(e.dataTransfer.files[0]));
+    document.addEventListener("paste", (e) => {
+      if ($("tab-people").hidden) return;
+      const file = [...(e.clipboardData?.items || [])].find((i) => i.kind === "file");
+      if (file) loadPhotoFile(file.getAsFile());
+    });
+    $("people-overlay").addEventListener("click", addAt);
+    $("people-add").addEventListener("click", () => setAdding(!adding));
+    $("people-rescan").addEventListener("click", scan);
+    $("people-copy").addEventListener("click", copySummary);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") setAdding(false);
+    });
+
+    // "How to use": remember if someone folds it away
+    try {
+      if (localStorage.getItem("people-howto") === "closed") $("people-how-to").open = false;
+    } catch (error) {
+      // no storage
+    }
+    $("people-how-to").addEventListener("toggle", () => {
+      try {
+        localStorage.setItem("people-howto", $("people-how-to").open ? "open" : "closed");
+      } catch (error) {
+        // no storage
+      }
+    });
+    render();
+  }
+
+  // for testing: mergeRepeats and overlap
+  return { start, loadPhotoFile, mergeRepeats, overlap };
+})();
+
+/* ---------- the tab bar: People Counter | Recycling Counter ---------- */
+
+(() => {
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const TITLES = { "tab-people": "People counter", "tab-recycling": "Recycling counter" };
+
+  function show(panelId, focus = false) {
+    for (const tab of tabs) {
+      const on = tab.getAttribute("aria-controls") === panelId;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      document.getElementById(tab.getAttribute("aria-controls")).hidden = !on;
+      if (on && focus) tab.focus();
+    }
+    document.title = TITLES[panelId];
+    try {
+      localStorage.setItem("counter-tab", panelId);
+    } catch (error) {
+      // no storage
+    }
+    if (location.hash !== `#${panelId.slice(4)}`)
+      history.replaceState(null, "", `#${panelId.slice(4)}`);
+  }
+
+  tabs.forEach((tab, i) => {
+    tab.addEventListener("click", () => show(tab.getAttribute("aria-controls")));
+    // arrow keys move between tabs
+    tab.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      show(tabs[(i + step + tabs.length) % tabs.length].getAttribute("aria-controls"), true);
+    });
+  });
+
+  // open the tab in the address (#people or #recycling), else the last one used
+  let first = { "#people": "tab-people", "#recycling": "tab-recycling" }[location.hash];
+  try {
+    first = first || localStorage.getItem("counter-tab");
+  } catch (error) {
+    // no storage
+  }
+  show(TITLES[first] ? first : "tab-recycling");
+  PeopleCounter.start();
 })();
 
 </script>

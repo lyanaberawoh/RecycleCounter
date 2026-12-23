@@ -18,7 +18,7 @@ def script(text):
 css = (root / "css/style.css").read_text(encoding="utf-8")
 html = html.replace('<link rel="stylesheet" href="css/style.css">', "<style>\n" + css + "</style>")
 
-for src in ["js/learning.js", "js/shared-learning.js", "js/ai-detector.js", "js/config.js", "js/app.js"]:
+for src in ["js/learning.js", "js/shared-learning.js", "js/ai-detector.js", "js/config.js", "js/app.js", "js/people-counter.js"]:
     tag = f'<script src="{src}"></script>'
     assert html.count(tag) == 1, tag
     html = html.replace(tag, script((root / src).read_text(encoding="utf-8")))

@@ -50,7 +50,7 @@
   const BACKGROUND = { name: "Table?", colour: "#8b9479", ink: "#ffffff", text: "#5b6a45" };
   const OTHER_KEY = "other"; // the user's choice "Other" when fixing an item
   const OTHER_ITEM = { name: "Other", colour: "#5b6a45", ink: "#ffffff", text: "#5b6a45" }; // AI: not recyclable here
-  const APP_VERSION = "v20"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
+  const APP_VERSION = "v21"; // not shown on screen: hover the status pill (or see the browser console) to check which code a phone loaded
   const CROP_SIZE = 224; // size of the item pictures in the list and the examples sent to the AI
 
   const settings = {
@@ -1063,6 +1063,7 @@
   }
   stage.addEventListener("drop", (e) => loadPhotoFile(e.dataTransfer.files[0]));
   document.addEventListener("paste", (e) => {
+    if ($("tab-recycling").hidden) return; // the People Counter tab handles its own photos
     const file = [...(e.clipboardData?.items || [])].find((i) => i.kind === "file");
     if (file) loadPhotoFile(file.getAsFile());
   });
@@ -1125,7 +1126,8 @@
     window.isSecureContext &&
     navigator.mediaDevices?.getUserMedia &&
     !matchMedia("(pointer: coarse)").matches;
-  if (canUseWebcam) $("btn-webcam").hidden = false;
+  if (canUseWebcam) $("btn-webcam").hidden = $("people-webcam").hidden = false;
+  $("people-webcam").addEventListener("click", () => $("btn-webcam").click());
 
   $("btn-webcam").addEventListener("click", async () => {
     try {
@@ -1156,7 +1158,10 @@
     canvas.toBlob(
       (blob) => {
         closeWebcam();
-        loadPhotoFile(new File([blob], "webcam.jpg", { type: "image/jpeg" }));
+        const file = new File([blob], "webcam.jpg", { type: "image/jpeg" });
+        // the webcam is shared by both tabs: the photo goes to the tab that is open
+        if ($("tab-people").hidden) loadPhotoFile(file);
+        else PeopleCounter.loadPhotoFile(file);
       },
       "image/jpeg",
       0.92,

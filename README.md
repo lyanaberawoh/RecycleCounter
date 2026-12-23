@@ -105,3 +105,23 @@ a setting (*Automatic*, *Always use*, *Never use*) and the latest corrections, w
 
 Worker settings: `GROQ_API_KEY` (secret), `ALLOWED_ORIGIN`, `ADMIN_KEY` (secret), `LESSON_MIN`
 (optional, default 3) and a D1 binding named `DB`.
+
+## People Counter (v21)
+
+The app now has two tabs at the top: **People Counter** and **Recycling Counter**. The Recycling
+Counter is unchanged. The People Counter (`js/people-counter.js`) uses the same Groq model and
+Cloudflare worker:
+
+1. Take or choose a photo of a room or crowd.
+2. The AI returns one box per person, around the head (heads hardly overlap, even in a crowd),
+   plus its own total.
+3. Boxes covering the same spot (60% or more of the smaller one) are merged, so each person is
+   counted once. People are numbered row by row, left to right.
+4. Tap a box that isn't a person to stop counting it; use *Add a missed person* and tap anyone
+   the AI skipped. *Copy summary* copies the total.
+
+Everyone is counted the same way: the AI is not asked about gender, age or identity. People
+photos are not saved and are not sent to the shared-learning database.
+Link straight to a tab with `#people` or `#recycling` at the end of the address.
+
+Earlier versions are kept as branches (`v20-recycling-counter`, `v19-shared-learning`, …).
