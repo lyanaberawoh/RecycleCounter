@@ -144,3 +144,22 @@ rejected boxes are greyed out (✕) and not counted, and can be tapped back. If 
 - After every count the app asks the user to double-check. **Look closer** sends each half of the
   photo, enlarged, with the counted people marked in pink, and asks the AI for people without a box
   (dotted boxes). If Groq's per-minute limit is hit, it waits 30 seconds and tries once more.
+
+## People Counter shared learning (v24)
+
+The People Counter now learns from everyone's corrections, using the same worker and D1 database
+(rows have `kind = 'people'`; new columns `kind` and `place`, see `tools/feedback-schema.sql`).
+
+**No pictures of people are ever stored.** For each correction only these are sent:
+- *remove*: the user removed a box → the second check's few neutral words about it
+  (e.g. "camera on tripod"); gender and age words are replaced with "person";
+- *restore*: the user put back a box the second check rejected (e.g. "person seen from behind");
+- *add*: a missed person added by hand or found by Look closer → only roughly where:
+  left / right / top / bottom edge, far in the background, or in a group behind others;
+- *confirm*: the user tapped **Yes, this count is right**.
+
+Corrections are sent when the user confirms, starts a new scan or leaves the page. When
+`LESSON_MIN` (3) different devices make the same correction, it becomes a lesson, e.g.
+*Things like "camera on tripod" are not people*, *People are often missed at the right edge of the
+photo*. Lessons go into the count, the second check and Look closer. The admin page has a
+**Recycling Counter | People Counter** switch.

@@ -21,7 +21,7 @@
 
 const SharedLearning = (() => {
   let base = ""; // the worker's address, e.g. https://groq-api.example.workers.dev
-  let lessons = [];
+  const lessons = { recycling: [], people: [] }; // per counter
 
   /** An anonymous random id for this device, so a lesson needs several different people. */
   const clientId = (() => {
@@ -53,7 +53,10 @@ const SharedLearning = (() => {
   /** Start: only when the app reaches the AI through the worker (not with a key on this device). */
   function start(serverUrl) {
     base = String(serverUrl || "").replace(/\/+$/, "");
-    if (base) refreshLessons();
+    if (base) {
+      refreshLessons("recycling");
+      refreshLessons("people");
+    }
   }
 
   const on = () => Boolean(base);
@@ -73,14 +76,14 @@ const SharedLearning = (() => {
     }
   }
 
-  async function refreshLessons() {
+  async function refreshLessons(kind = "recycling") {
     if (!base) return;
     try {
-      const response = await fetch(`${base}/lessons`, { cache: "no-store" });
+      const response = await fetch(`${base}/lessons?kind=${kind}`, { cache: "no-store" });
       if (!response.ok) return;
       const data = await response.json();
       if (Array.isArray(data.lessons))
-        lessons = data.lessons.filter((l) => typeof l === "string").slice(0, 30);
+        lessons[kind] = data.lessons.filter((l) => typeof l === "string").slice(0, 30);
     } catch (error) {
       // keep the lessons we have
     }
@@ -89,15 +92,15 @@ const SharedLearning = (() => {
   const newScanId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
   /** A scan finished with this many items. */
-  function reportScan(scanId, itemCount, model) {
-    post("/scan", { scan_id: scanId, client: clientId, model, items: itemCount });
-    refreshLessons(); // for the next photo
+  function reportScan(scanId, itemCount, model, kind = "recycling") {
+    post("/scan", { scan_id: scanId, client: clientId, model, items: itemCount, kind });
+    refreshLessons(kind); // for the next photo
   }
 
   /** events: [{ action, ai_label, ai_type, ai_size, ai_description, user_label, image }] */
-  function report(scanId, events) {
+  function report(scanId, events, kind = "recycling") {
     if (!events.length) return Promise.resolve(false);
-    return post("/feedback", { scan_id: scanId, client: clientId, events });
+    return post("/feedback", { scan_id: scanId, client: clientId, events, kind });
   }
 
   return {
@@ -107,6 +110,6 @@ const SharedLearning = (() => {
     reportScan,
     newScanId,
     sharePictures,
-    lessons: () => lessons.slice(),
+    lessons: (kind = "recycling") => lessons[kind].slice(),
   };
 })();

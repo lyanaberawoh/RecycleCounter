@@ -13,8 +13,13 @@
         the AI missed.
 
    Everyone is counted the same way: the AI is not asked about anyone's
-   gender, age or identity, and photos of people are never saved or
-   sent to the shared-learning database.
+   gender, age or identity.
+
+   Shared learning (v24): corrections go to the same database as the
+   Recycling Counter's (kind "people") – never a picture, only a few words
+   about each corrected box (e.g. "camera on tripod") and roughly where in
+   the photo a missed person was. Lessons learned from many users are added
+   to the AI's instructions.
    ========================================================= */
 
 const PeopleCounter = (() => {
@@ -22,7 +27,7 @@ const PeopleCounter = (() => {
   // Two requests per photo must fit Groq's free plan (about 8,000 tokens a minute, each picture
   // about 2,000 plus the room kept for the answer), so the answers are kept short.
   const OUTPUT_TOKENS = 2400; // room for about 100 short boxes
-  const CHECK_TOKENS = 200;
+  const CHECK_TOKENS = 600; // the check also names each close-up in a few words
   const MAX_PEOPLE = 100;
   const MIN_SURE = 0.3; // boxes the AI itself is less sure of than this are dropped
   const MAX_CHECK = 36; // the second look checks up to 36 boxes (a 6 × 6 sheet)
@@ -32,6 +37,84 @@ const PeopleCounter = (() => {
   let aiTotal = 0; // the AI's own count, which may include people too small to box
   let adding = false;
   let looking = false; // "Look closer" is running
+  let scanId = ""; // this photo's id in the shared corrections
+  let what = new Map(); // the check's few words about each close-up, by number
+  let confirmed = false; // "Yes, this count is right" was tapped for this photo
+
+  /* ---------- shared learning (see shared-learning.js and the worker) ---------- */
+
+  /** Lessons from many users' corrections, added to the AI's instructions. */
+  function lessonText() {
+    const lessons = SharedLearning.lessons("people");
+    if (!lessons.length) return "";
+    return [
+      "",
+      "Lessons from people's corrections of earlier photos. Follow them:",
+      ...lessons.map((l) => `- ${l}`),
+    ].join("\n");
+  }
+
+  /** A few neutral words about a box: never anything about who a person is. */
+  function neutral(words) {
+    return String(words || "")
+      .toLowerCase()
+      .replace(
+        /\b(man|men|woman|women|boy|boys|girl|girls|lady|ladies|gentleman|gentlemen|male|female|guy|guys|kid|kids|child|children|baby|teen|teenager|old|young|elderly|aunt|uncle|mother|father|mum|dad|bride|groom)\b/g,
+        "person",
+      )
+      .replace(/[^a-z\s-]/g, "")
+      .replace(/\b(person)( person)+\b/g, "person")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 40);
+  }
+
+  /** Roughly where in the photo a missed person was (no picture is ever sent). */
+  function placeOf(box) {
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    if (cx < 0.12) return "left-edge";
+    if (cx > 0.88) return "right-edge";
+    if (cy < 0.12) return "top-edge";
+    if (cy > 0.88) return "bottom-edge";
+    const others = people.filter((p) => !p.removed && !p.byHand && !p.byLook);
+    const near = others.some(
+      (p) =>
+        Math.abs(p.box.x + p.box.w / 2 - cx) < p.box.w * 2.5 &&
+        Math.abs(p.box.y + p.box.h / 2 - cy) < p.box.h * 2.5,
+    );
+    return near ? "middle" : "background";
+  }
+
+  /**
+   * Send this photo's corrections (once each): boxes the user removed, boxes the check
+   * rejected that the user put back, and people added by hand or found by Look closer.
+   */
+  function shareCorrections(confirm = false) {
+    if (!scanId || !SharedLearning.on()) return;
+    const events = [];
+    for (const person of people) {
+      let action = "";
+      if (person.byHand) action = person.removed ? "" : "add";
+      else if (person.byLook) action = person.removed ? "remove" : "add";
+      else if (person.byCheck) action = person.removed ? "" : "restore";
+      else if (person.removed) action = "remove";
+      if (!action || person.shared) continue; // nothing to say, or already sent
+      person.shared = action;
+      events.push({
+        action,
+        ai_label: person.byHand ? "" : "person",
+        ai_description: action === "add" ? "" : person.what || "",
+        user_label: action === "remove" ? "not a person" : "person",
+        place: action === "add" ? placeOf(person.box) : "",
+      });
+    }
+    if (confirm && !confirmed) {
+      confirmed = true;
+      events.push({ action: "confirm", user_label: String(counted().length) });
+    }
+    SharedLearning.report(scanId, events, "people");
+  }
 
   /* ---------- the AI connection: the same one the Recycling Counter uses ---------- */
 
@@ -96,7 +179,7 @@ const PeopleCounter = (() => {
     const request = {
       model,
       messages: [
-        { role: "system", content: instructions() },
+        { role: "system", content: instructions() + lessonText() },
         {
           role: "user",
           content: [
@@ -280,14 +363,18 @@ const PeopleCounter = (() => {
       messages: [
         {
           role: "system",
-          content: [
-            `The picture is a sheet of ${count} numbered close-ups cut from one photo of a room or crowd.`,
-            "The middle of each close-up was marked as a person's head.",
-            "For each number, decide: does the MIDDLE of that close-up really show a person (a human head, face or hair, or a person's body)?",
-            "Chairs, monitors, bags, clothes, dark shapes, shadows and furniture are not people.",
-            "People only shown in posters, screens or mirrors are not people.",
-            'Reply with JSON only: {"person":[numbers],"not_person":[numbers]}, using every number once.',
-          ].join("\n"),
+          content:
+            [
+              `The picture is a sheet of ${count} numbered close-ups cut from one photo of a room or crowd.`,
+              "The middle of each close-up was marked as a person's head.",
+              "For each number, decide: does the MIDDLE of that close-up really show a person (a human head, face or hair, or a person's body)?",
+              "Chairs, monitors, bags, clothes, dark shapes, shadows and furniture are not people.",
+              "People only shown in posters, screens or mirrors are not people.",
+              "Also name what is in the middle of each close-up in 2 to 4 neutral words, such as",
+              '"person seen from behind", "person side-on", "person partly hidden", "camera on tripod", "chair back".',
+              "Never mention gender, age, race or identity.",
+              'Reply with JSON only: {"person":[numbers],"not_person":[numbers],"what":{"1":"words","2":"words"}}, using every number once.',
+            ].join("\n") + lessonText(),
         },
         {
           role: "user",
@@ -307,6 +394,7 @@ const PeopleCounter = (() => {
 
   /** The numbers (1-based) the second look says are not people; empty if the check failed. */
   async function notPeople(boxes, ai) {
+    what = new Map(); // a few words about each close-up, for shared learning
     if (!boxes.length || boxes.length > MAX_CHECK) return new Set();
     try {
       const data = await AiDetector.send(
@@ -316,6 +404,8 @@ const PeopleCounter = (() => {
       const text = String(data?.choices?.[0]?.message?.content || "");
       const reply = JSON.parse((text.match(/\{[\s\S]*\}/) || ["{}"])[0]);
       const no = (Array.isArray(reply.not_person) ? reply.not_person : []).map(Number);
+      for (const [n, words] of Object.entries(reply.what || {}))
+        what.set(Number(n), neutral(words));
       return new Set(no.filter((n) => n >= 1 && n <= boxes.length));
     } catch (error) {
       console.warn("Second look skipped:", error.message); // e.g. the per-minute limit: keep all
@@ -375,17 +465,18 @@ const PeopleCounter = (() => {
       messages: [
         {
           role: "system",
-          content: [
-            "You help count people. The picture is part of a photo, enlarged.",
-            "People who are already counted have a PINK box around their head.",
-            "Find every person who does NOT have a pink box yet: people facing away, side-on, behind others,",
-            "small in the background, in the dark, or cut off by the edge.",
-            ...WHO_COUNTS,
-            "Grey bars at the edges are padding. Boxes are [x_min, y_min, x_max, y_max, sure] in pixels of",
-            "this 1000 x 1000 picture.",
-            'Reply with JSON only: {"people":[[x_min,y_min,x_max,y_max,0.8]]}. If everyone already has a',
-            'pink box, reply {"people":[]}.',
-          ].join("\n"),
+          content:
+            [
+              "You help count people. The picture is part of a photo, enlarged.",
+              "People who are already counted have a PINK box around their head.",
+              "Find every person who does NOT have a pink box yet: people facing away, side-on, behind others,",
+              "small in the background, in the dark, or cut off by the edge.",
+              ...WHO_COUNTS,
+              "Grey bars at the edges are padding. Boxes are [x_min, y_min, x_max, y_max, sure] in pixels of",
+              "this 1000 x 1000 picture.",
+              'Reply with JSON only: {"people":[[x_min,y_min,x_max,y_max,0.8]]}. If everyone already has a',
+              'pink box, reply {"people":[]}.',
+            ].join("\n") + lessonText(),
         },
         {
           role: "user",
@@ -447,7 +538,14 @@ const PeopleCounter = (() => {
           whole,
           people.filter((p) => !p.removed || p.byCheck).map((p) => p.box),
         );
-        for (const box of kept) people.push({ box, byHand: false, removed: false, byLook: true });
+        for (const box of kept)
+          people.push({
+            box,
+            byHand: false,
+            removed: false,
+            byLook: true,
+            what: "found by look closer",
+          });
         found += kept.length;
         // keep the numbers in reading order
         const order = inReadingOrder(people.map((person) => person.box));
@@ -470,6 +568,9 @@ const PeopleCounter = (() => {
 
   async function scan() {
     if (!photo) return;
+    shareCorrections(); // the last photo's corrections, before they are cleared
+    scanId = SharedLearning.newScanId();
+    confirmed = false;
     setAdding(false);
     people = [];
     aiTotal = 0;
@@ -496,7 +597,9 @@ const PeopleCounter = (() => {
         byHand: false,
         removed: rejected.has(i + 1), // shown greyed out: tap to count it after all
         byCheck: rejected.has(i + 1),
+        what: what.get(i + 1) || "",
       }));
+      SharedLearning.reportScan(scanId, people.length, ai.model, "people");
       aiTotal = total;
       const notes = [];
       if (dropped)
@@ -571,6 +674,9 @@ const PeopleCounter = (() => {
     $("people-tally").hidden = !photo || $("people-busy").hidden === false;
     $("people-copy").disabled = !photo;
     $("people-look").disabled = !photo || looking || !$("people-busy").hidden;
+    $("people-confirm-box").hidden = !photo || !$("people-busy").hidden;
+    $("people-share-note").hidden = !SharedLearning.on();
+    if (!confirmed) $("people-confirm-note").textContent = "";
 
     if (!photo) {
       $("people-summary").textContent = "No photo yet";
@@ -704,6 +810,17 @@ const PeopleCounter = (() => {
     $("people-add").addEventListener("click", () => setAdding(!adding));
     $("people-rescan").addEventListener("click", scan);
     $("people-look").addEventListener("click", lookCloser);
+    $("people-confirm").addEventListener("click", () => {
+      shareCorrections(true);
+      render();
+      $("people-confirm-note").textContent = SharedLearning.on()
+        ? "Thanks! Your corrections help the AI count better for everyone."
+        : "Thanks!";
+    });
+    // corrections are also sent when the user leaves the page or switches app
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") shareCorrections();
+    });
     $("people-copy").addEventListener("click", copySummary);
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") setAdding(false);
